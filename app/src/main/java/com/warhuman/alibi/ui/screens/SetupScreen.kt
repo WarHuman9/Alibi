@@ -47,7 +47,8 @@ private fun LiveTicker(
     timePickerState: TimePickerState,
     onSecondsChange: (Int) -> Unit
 ) {
-    if (!isTimeManuallySet) {
+    val isInspectionMode = androidx.compose.ui.platform.LocalInspectionMode.current
+    if (!isTimeManuallySet && !isInspectionMode) {
         LaunchedEffect(Unit) {
             while (true) {
                 val now = Calendar.getInstance()
@@ -80,13 +81,19 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
     val telecomHelper = remember { if (!isInspectionMode) TelecomHelper(context) else null }
     val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
     val callLogHelper = remember { if (!isInspectionMode) CallLogHelper.getInstance(context) else null }
-    val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
+    val is24Hour = remember(context) {
+        if (!isInspectionMode) {
+            try { DateFormat.is24HourFormat(context) } catch (_: Exception) { true }
+        } else true
+    }
     
     val systemStatus = MainActivity.LocalSystemStatus.current
     val isBusy by CallStateManager.isBusy.collectAsStateWithLifecycle()
     val busyMessage by CallStateManager.busyMessage.collectAsStateWithLifecycle()
     
-    ReportDrawnWhen { true }
+    if (!isInspectionMode) {
+        ReportDrawnWhen { true }
+    }
     
     // --- Main States ---
     var phoneNumber by rememberSaveable { mutableStateOf("") }
@@ -176,8 +183,10 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
         }
     }
 
-    val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
-    val isExpanded = windowAdaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(androidx.window.core.layout.WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
+    val isExpanded = if (!isInspectionMode) {
+        val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
+        windowAdaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(androidx.window.core.layout.WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
+    } else false
 
     // --- Internal Helpers ---
     fun getSelectedTimestamp(): Long {
@@ -485,5 +494,58 @@ private fun SetupForm(
 fun SetupScreenPreview() {
     AlibiTheme {
         SetupScreen(onNavigateToCall = {})
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Preview(showBackground = true, name = "Setup Form Multi-SIM Preview")
+@Composable
+fun SetupFormPreview() {
+    AlibiTheme {
+        val mockHandle1 = android.telecom.PhoneAccountHandle(
+            android.content.ComponentName("com.warhuman.alibi", "CallService"), "sim1"
+        )
+        val mockHandle2 = android.telecom.PhoneAccountHandle(
+            android.content.ComponentName("com.warhuman.alibi", "CallService"), "esim"
+        )
+        val mockSims = listOf(
+            TelecomHelper.SimAccount(mockHandle1, "SIM 1", "tel:+15550199100"),
+            TelecomHelper.SimAccount(mockHandle2, "eSIM", "tel:+15550199200")
+        )
+        val datePickerState = rememberDatePickerState()
+        val timePickerState = rememberTimePickerState()
+        Surface(modifier = Modifier.padding(16.dp)) {
+            SetupForm(
+                callDirection = CallLog.Calls.INCOMING_TYPE,
+                onCallDirectionChange = {},
+                simAccounts = mockSims,
+                selectedSim = mockSims.first(),
+                onSimSelected = {},
+                phoneNumber = "+1 555-019-9100",
+                onPhoneNumberChange = {},
+                durationSeconds = "60",
+                onDurationChange = {},
+                autoAnswerDelay = "5",
+                onDelayChange = {},
+                datePickerState = datePickerState,
+                timePickerState = timePickerState,
+                selectedSeconds = 0,
+                onSecondsChange = {},
+                onShowDatePicker = {},
+                onShowTimePicker = {},
+                onRefreshTime = {},
+                showAdvanced = true,
+                onAdvancedExpandedChange = {},
+                networkType = 1,
+                onNetworkChange = {},
+                callTypeMetadata = 0,
+                onCallTypeChange = {},
+                callOrigin = 0,
+                onOriginChange = {},
+                isDialerHeld = true,
+                onRequestRole = {},
+                onRegisterOnly = {}
+            )
+        }
     }
 }

@@ -6,9 +6,26 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+/** This is created as after new update of Gradle & AGP most of the tasks now needs compileSdk 37.1
+ *  and few tasks like rendering Compose Previews needs compileSdk 37
+ *  TODO: This logic need to be removed after sometime new updates rolls */
+val isRenderPreview = gradle.startParameter.taskNames.any { task ->
+    task.contains("compileReleaseSources") ||
+    task.contains("compileDebugKotlin") ||
+    task.contains("compileReleaseKotlin") // Task(s) invokes while compiling the Compose Preview
+}
+
 android {
     namespace = "com.warhuman.alibi"
-    compileSdk = 37
+    if (isRenderPreview) {
+        compileSdk = 37
+    } else {
+        compileSdk {
+            version = release(37) {
+                minorApiLevel = 1 // switch to compileSdk 37.1 for anything else.
+            }
+        }
+    }
 
     val localProperties = Properties()
     val localPropertiesFile = rootProject.file("local.properties")
@@ -21,7 +38,7 @@ android {
         minSdk = 24
         targetSdk = 37
         versionCode = 1
-        versionName = "v1.1-release"
+        versionName = "v1.2-stable"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -86,10 +103,8 @@ dependencies {
     testImplementation(libs.androidx.junit)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.runner)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)

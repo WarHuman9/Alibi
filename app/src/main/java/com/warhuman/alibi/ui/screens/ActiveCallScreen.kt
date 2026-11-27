@@ -61,10 +61,13 @@ fun ActiveCallScreen(
         Log.d("Alibi_UI", "Screen received state change: callId=$callId, callState=$callState, phase=$simulationPhase, isHolding=$isHolding")
     }
 
+    val isInspectionMode = androidx.compose.ui.platform.LocalInspectionMode.current
     var durationSeconds by remember { mutableLongStateOf(0L) }
     
-    val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
-    val isExpanded = windowAdaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
+    val isExpanded = if (!isInspectionMode) {
+        val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
+        windowAdaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
+    } else false
 
     LaunchedEffect(callState, answerTime) {
         if (callState == Call.STATE_ACTIVE || callState == Call.STATE_HOLDING) {
