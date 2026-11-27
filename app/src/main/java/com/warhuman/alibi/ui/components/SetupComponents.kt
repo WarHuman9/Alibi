@@ -21,12 +21,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.ui.SystemStatus
+import com.warhuman.alibi.ui.theme.AlibiTheme
 
 @Composable
 fun SetupHeader() {
@@ -409,5 +411,29 @@ fun requestDialerRole(activity: Activity, launcher: ActivityResultLauncher<Inten
         }
     } else {
         launcher.launch(Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, activity.packageName))
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun SetupHeaderPreview() {
+    AlibiTheme {
+        SetupHeader()
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun SystemStatusDashboardPreview() {
+    AlibiTheme {
+        SystemStatusDashboard(
+            status = SystemStatus(
+                isDialerRoleHeld = true,
+                isCallLogGranted = true,
+                isNotificationsGranted = true,
+                isRegistryWarmedUp = true
+            ),
+            onRepair = {}
+        )
     }
 }

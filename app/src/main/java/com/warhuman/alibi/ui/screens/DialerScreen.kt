@@ -561,21 +561,50 @@ private fun DialPadActions(availableSims: List<TelecomHelper.SimAccount>, select
 
     Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            if (availableSims.size > 1) {
-                SimSelector(selectedSim = selectedSim, onClick = { showSimMenu = true })
-                
-                SimSelectionMenu(
-                    expanded = showSimMenu, 
-                    sims = availableSims, 
-                    onDismiss = { showSimMenu = false }, 
-                    onSimSelected = onSimSelected
-                )
-            } else Spacer(Modifier.size(40.dp))
+            when {
+                availableSims.size > 1 -> {
+                    SimSelector(selectedSim = selectedSim, onClick = { showSimMenu = true })
+                    
+                    SimSelectionMenu(
+                        expanded = showSimMenu, 
+                        sims = availableSims, 
+                        onDismiss = { showSimMenu = false }, 
+                        onSimSelected = onSimSelected
+                    )
+                }
+                availableSims.isEmpty() -> {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.SimCard,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "No SIM",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+                }
+                else -> Spacer(Modifier.size(40.dp))
+            }
         }
+
+        val canCall = isCallEnabled
 
         Button(
             onClick = onCallClick,
-            enabled = isCallEnabled,
+            enabled = canCall,
             modifier = Modifier.size(56.dp),
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
@@ -632,6 +661,24 @@ fun DialerScreenPreview() {
             deeplinkNumber = null,
             onConsumeDeeplink = {},
             onNavigateToContactProfile = { _, _ -> }
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun DialPadPreview() {
+    AlibiTheme {
+        DialPad(
+            textFieldValue = TextFieldValue("+15550199100"),
+            onValueChange = {},
+            selectedSim = null,
+            availableSims = emptyList(),
+            isCallEnabled = true,
+            onDigitClick = {},
+            onBackspace = {},
+            onSimSelected = {},
+            onCallClick = {}
         )
     }
 }

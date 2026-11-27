@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -26,6 +27,7 @@ import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.ui.components.*
+import com.warhuman.alibi.ui.theme.AlibiTheme
 import com.warhuman.alibi.util.CallLogHelper
 import com.warhuman.alibi.util.RoleHelper
 import kotlinx.coroutines.delay
@@ -74,9 +76,10 @@ private fun LiveTicker(
 fun SetupScreen(onNavigateToCall: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val telecomHelper = remember { TelecomHelper(context) }
-    val telecomPrefs = remember { TelecomPrefs(context) }
-    val callLogHelper = remember { CallLogHelper.getInstance(context) }
+    val isInspectionMode = androidx.compose.ui.platform.LocalInspectionMode.current
+    val telecomHelper = remember { if (!isInspectionMode) TelecomHelper(context) else null }
+    val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
+    val callLogHelper = remember { if (!isInspectionMode) CallLogHelper.getInstance(context) else null }
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
     
     val systemStatus = MainActivity.LocalSystemStatus.current
@@ -87,7 +90,7 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
     
     // --- Main States ---
     var phoneNumber by rememberSaveable { mutableStateOf("") }
-    var isDialerHeld by remember { mutableStateOf(RoleHelper.isDialerRoleHeld(context)) }
+    var isDialerHeld by remember { mutableStateOf(if (!isInspectionMode) RoleHelper.isDialerRoleHeld(context) else false) }
     var callDirection by rememberSaveable { mutableIntStateOf(CallLog.Calls.INCOMING_TYPE) }
     var durationSeconds by rememberSaveable { mutableStateOf("") }
     var autoAnswerDelay by rememberSaveable { mutableStateOf("5") }
@@ -124,25 +127,42 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
     LaunchedEffect(lifecycleState) {
-        isDialerHeld = RoleHelper.isDialerRoleHeld(context)
-        val accounts = telecomHelper.getCallCapableSims()
-        simAccounts.clear()
-        simAccounts.addAll(accounts)
-        if (selectedSim == null) {
-            val persisted = telecomPrefs.getPersistedSimHandle()
-            selectedSim = if (persisted != null) {
-                simAccounts.find { it.handle == persisted }
-            } else {
-                simAccounts.find { it.handle.id == telecomHelper.getPreferredSimId() }
-            } ?: simAccounts.firstOrNull()
+        if (!isInspectionMode) {
+            isDialerHeld = RoleHelper.isDialerRoleHeld(context)
+        } else if (simAccounts.isEmpty()) {
+            val mockHandle1 = android.telecom.PhoneAccountHandle(
+                android.content.ComponentName("com.warhuman.alibi", "CallService"), "sim1"
+            )
+            val mockHandle2 = android.telecom.PhoneAccountHandle(
+                android.content.ComponentName("com.warhuman.alibi", "CallService"), "esim"
+            )
+            simAccounts.clear()
+            simAccounts.addAll(listOf(
+                TelecomHelper.SimAccount(mockHandle1, "SIM 1", "tel:+15550199100"),
+                TelecomHelper.SimAccount(mockHandle2, "eSIM", "tel:+15550199200")
+            ))
+            selectedSim = simAccounts.firstOrNull()
         }
+        if (telecomHelper != null) {
+            val accounts = telecomHelper.getCallCapableSims()
+            simAccounts.clear()
+            simAccounts.addAll(accounts)
+            if (selectedSim == null || !simAccounts.any { it.handle == selectedSim?.handle }) {
+                val currentHandle = selectedSim?.handle ?: telecomPrefs?.getPersistedSimHandle()
+                selectedSim = if (currentHandle != null) {
+                    simAccounts.find { it.handle == currentHandle }
+                } else {
+                    simAccounts.find { it.handle.id == telecomHelper.getPreferredSimId() }
+                } ?: simAccounts.firstOrNull()
+            }
 
-        // Automatic Network Detection (Smart Defaults)
-        if (lifecycleState == Lifecycle.State.RESUMED) {
-            val snapshot = telecomHelper.getNetworkSnapshot()
-            if (!showAdvanced) {
-                networkType = if (snapshot.isHdCapable) 1 else 0
-                callOrigin = if (snapshot.isWifiCallingActive) 1 else 0
+            // Automatic Network Detection (Smart Defaults)
+            if (lifecycleState == Lifecycle.State.RESUMED) {
+                val snapshot = telecomHelper.getNetworkSnapshot()
+                if (!showAdvanced) {
+                    networkType = if (snapshot.isHdCapable) 1 else 0
+                    callOrigin = if (snapshot.isWifiCallingActive) 1 else 0
+                }
             }
         }
     }
@@ -195,7 +215,9 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        isDialerHeld = RoleHelper.isDialerRoleHeld(context)
+        if (!isInspectionMode) {
+            isDialerHeld = RoleHelper.isDialerRoleHeld(context)
+        }
     }
 
     // Dialog Rendering
@@ -216,8 +238,8 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
             selectedSim = selectedSim,
             onSimSelected = { 
                 selectedSim = it
-                telecomHelper.setPreferredSimId(it.handle.id)
-                telecomPrefs.setPersistedSimHandle(it.handle)
+                telecomHelper?.setPreferredSimId(it.handle.id)
+                telecomPrefs?.setPersistedSimHandle(it.handle)
             },
             phoneNumber = phoneNumber,
             onPhoneNumberChange = { phoneNumber = it },
@@ -239,9 +261,11 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
                 timePickerState.minute = now.get(Calendar.MINUTE)
                 selectedSeconds = now.get(Calendar.SECOND)
                 scope.launch { 
-                    val accounts = telecomHelper.getCallCapableSims()
-                    simAccounts.clear()
-                    simAccounts.addAll(accounts)
+                    if (telecomHelper != null) {
+                        val accounts = telecomHelper.getCallCapableSims()
+                        simAccounts.clear()
+                        simAccounts.addAll(accounts)
+                    }
                 }
             },
             showAdvanced = showAdvanced,
@@ -249,9 +273,11 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
                 showAdvanced = expanded
                 if (expanded) {
                     scope.launch {
-                        val snap = telecomHelper.getNetworkSnapshot()
-                        networkType = if (snap.isHdCapable) 1 else 0
-                        callOrigin = if (snap.isWifiCallingActive) 1 else 0
+                        if (telecomHelper != null) {
+                            val snap = telecomHelper.getNetworkSnapshot()
+                            networkType = if (snap.isHdCapable) 1 else 0
+                            callOrigin = if (snap.isWifiCallingActive) 1 else 0
+                        }
                     }
                 }
             },
@@ -265,16 +291,20 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
             onRequestRole = { (context as? Activity)?.let { requestDialerRole(it, roleLauncher) } },
             onRegisterOnly = {
                 scope.launch {
-                    val customTime = getSelectedTimestamp()
-                    callLogHelper.insertCallLog(
-                        phoneNumber, 
-                        durationSeconds.toLongOrNull() ?: 0L, 
-                        customTime, 
-                        callDirection, 
-                        selectedSim?.handle, 
-                        featureFlags
-                    )
-                    Toast.makeText(context, "Call registered in log", Toast.LENGTH_SHORT).show()
+                    try {
+                        val customTime = getSelectedTimestamp()
+                        callLogHelper?.insertCallLog(
+                            phoneNumber, 
+                            durationSeconds.toLongOrNull() ?: 0L, 
+                            customTime, 
+                            callDirection, 
+                            selectedSim?.handle, 
+                            featureFlags
+                        )
+                        Toast.makeText(context, "Call registered in log", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Failed to register call log: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         )
@@ -289,13 +319,17 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
                     val parsedDuration = if (durationSeconds.isBlank() || durationSeconds == "0") 0L else durationSeconds.toLongOrNull() ?: 0L
                     val duration = parsedDuration.coerceIn(0L, 86400L)
                     scope.launch {
-                        if (callDirection == CallLog.Calls.OUTGOING_TYPE) {
-                            telecomHelper.startOutgoingCall(phoneNumber, autoAnswerDelay.toIntOrNull() ?: 0, customTime, duration, selectedSim?.handle, featureFlags)
-                        } else {
-                            telecomHelper.startIncomingCall(phoneNumber, callDirection, customTime, duration, selectedSim?.handle, featureFlags)
+                        try {
+                            if (callDirection == CallLog.Calls.OUTGOING_TYPE) {
+                                telecomHelper?.startOutgoingCall(phoneNumber, autoAnswerDelay.toIntOrNull() ?: 0, customTime, duration, selectedSim?.handle, featureFlags)
+                            } else {
+                                telecomHelper?.startIncomingCall(phoneNumber, callDirection, customTime, duration, selectedSim?.handle, featureFlags)
+                            }
+                            onNavigateToCall(phoneNumber)
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "Failed to start call: ${e.message}", Toast.LENGTH_SHORT).show()
                         }
                     }
-                    onNavigateToCall(phoneNumber)
                 }
             }
         }
@@ -443,5 +477,13 @@ private fun SetupForm(
             onRegisterOnly = onRegisterOnly,
             canRegister = phoneNumber.isNotBlank()
         )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun SetupScreenPreview() {
+    AlibiTheme {
+        SetupScreen(onNavigateToCall = {})
     }
 }

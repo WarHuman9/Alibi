@@ -2,7 +2,6 @@ package com.warhuman.alibi.ui.screens
 
 import android.annotation.SuppressLint
 import android.content.Intent
-import android.net.Uri
 import android.provider.CallLog
 import android.util.Log
 import android.widget.Toast
@@ -18,6 +17,7 @@ import androidx.compose.material.icons.automirrored.rounded.CallMade
 import androidx.compose.material.icons.automirrored.rounded.CallMissed
 import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Message
 import androidx.compose.material.icons.rounded.Person
@@ -31,13 +31,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.warhuman.alibi.MainActivity
 import com.warhuman.alibi.telecom.CallMetadata
 import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.TelecomHelper
+import com.warhuman.alibi.ui.theme.AlibiTheme
 import com.warhuman.alibi.util.CallLogHelper
 import com.warhuman.alibi.util.ContactResolver
 import kotlinx.coroutines.launch
@@ -45,8 +49,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import androidx.core.net.toUri
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContactProfileScreen(
     phoneNumber: String,
@@ -61,13 +65,25 @@ fun ContactProfileScreen(
     val systemStatus = MainActivity.LocalSystemStatus.current
     val isBusy by CallStateManager.isBusy.collectAsStateWithLifecycle()
 
+    val simAccounts = remember { mutableStateListOf<TelecomHelper.SimAccount>() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+
+    @SuppressLint("MissingPermission")
+    LaunchedEffect(lifecycleState) {
+        if (!isInspectionMode && lifecycleState == Lifecycle.State.RESUMED && telecomHelper != null) {
+            val accounts = telecomHelper.getCallCapableSims()
+            simAccounts.clear()
+            simAccounts.addAll(accounts)
+        }
+    }
+
     val resolvedName = remember(phoneNumber, contactName) {
         val initial = contactName?.ifBlank { null }
         initial ?: ContactResolver.resolveFast(phoneNumber, null)
     }
 
     val displayName = resolvedName.ifBlank { phoneNumber.ifBlank { "Unknown" } }
-    val showNumberSubtext = phoneNumber.isNotBlank() && !phoneNumber.equals(displayName, ignoreCase = true)
 
     val rawRecentCalls by if (systemStatus.isCallLogGranted && !isInspectionMode) {
         callLogHelper.getRecentCallsFlow(1000).collectAsStateWithLifecycle(null)
@@ -82,6 +98,58 @@ fun ContactProfileScreen(
             ContactResolver.isSameNumber(item.number, phoneNumber)
         }
     }
+
+    val onInitiateCall: (android.telecom.PhoneAccountHandle?) -> Unit = { handle ->
+        if (!systemStatus.isPhonePermissionsGranted) {
+            Toast.makeText(context, "Phone permission required", Toast.LENGTH_LONG).show()
+            (context as? MainActivity)?.triggerRepair()
+        } else if (!isBusy) {
+            scope.launch {
+                val callId = "REAL_${UUID.randomUUID()}"
+                CallStateManager.addCall(
+                    callId, CallMetadata(
+                        id = callId,
+                        number = phoneNumber,
+                        name = displayName,
+                        isRealCall = true,
+                        state = android.telecom.Call.STATE_CONNECTING
+                    )
+                )
+                try {
+                    @SuppressLint("MissingPermission")
+                    telecomHelper?.placeRealCall(phoneNumber, handle, callId)
+                } catch (e: Exception) {
+                    Log.e("ContactProfileScreen", "Failed to place call", e)
+                    CallStateManager.removeCall(callId)
+                }
+            }
+        }
+    }
+
+    ContactProfileContent(
+        phoneNumber = phoneNumber,
+        displayName = displayName,
+        simAccounts = simAccounts,
+        contactCallHistory = contactCallHistory,
+        isLoading = isLoading,
+        onBackClick = onBackClick,
+        onInitiateCall = onInitiateCall
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ContactProfileContent(
+    phoneNumber: String,
+    displayName: String,
+    simAccounts: List<TelecomHelper.SimAccount>,
+    contactCallHistory: List<CallLogHelper.CallLogItem>?,
+    isLoading: Boolean,
+    onBackClick: () -> Unit,
+    onInitiateCall: (android.telecom.PhoneAccountHandle?) -> Unit
+) {
+    val context = LocalContext.current
+    val showNumberSubtext = phoneNumber.isNotBlank() && !phoneNumber.equals(displayName, ignoreCase = true)
 
     Scaffold(
         topBar = {
@@ -150,59 +218,86 @@ fun ContactProfileScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            Row(
+            // Vertically Centered Actions Column: Call (Top) & Message (Bottom)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 32.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                FilledTonalButton(
-                    onClick = {
-                        if (!systemStatus.isPhonePermissionsGranted) {
-                            Toast.makeText(context, "Phone permission required", Toast.LENGTH_LONG).show()
-                            (context as? MainActivity)?.triggerRepair()
-                        } else if (!isBusy) {
-                            scope.launch {
-                                val callId = "REAL_${UUID.randomUUID()}"
-                                CallStateManager.addCall(
-                                    callId, CallMetadata(
-                                        id = callId,
-                                        number = phoneNumber,
-                                        name = displayName,
-                                        isRealCall = true,
-                                        state = android.telecom.Call.STATE_CONNECTING
+                // 1. Call Action Block
+                when {
+                    simAccounts.size > 1 -> {
+                        OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            simAccounts.forEach { sim ->
+                                FilledTonalButton(
+                                    onClick = { onInitiateCall(sim.handle) },
+                                    modifier = Modifier
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(24.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Call,
+                                        contentDescription = "Call",
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                )
-                                try {
-                                    @SuppressLint("MissingPermission")
-                                    telecomHelper?.placeRealCall(phoneNumber, null, callId)
-                                } catch (e: Exception) {
-                                    Log.e("ContactProfileScreen", "Failed to place call", e)
-                                    CallStateManager.removeCall(callId)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(sim.label, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }
-                    },
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    shape = RoundedCornerShape(24.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Call,
-                        contentDescription = "Call",
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Call", style = MaterialTheme.typography.labelLarge)
+                    }
+                    simAccounts.size == 1 -> {
+                        val sim = simAccounts.first()
+                        FilledTonalButton(
+                            onClick = { onInitiateCall(sim.handle) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = "Call",
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(sim.label, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                    else -> { // No SIM Available
+                        OutlinedButton(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CallEnd,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("No SIM Available", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 }
 
-                Spacer(modifier = Modifier.width(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
+                // 2. Message Action Block
                 Button(
                     onClick = {
                         try {
                             val smsIntent = Intent(Intent.ACTION_SENDTO).apply {
-                                data = Uri.parse("smsto:$phoneNumber")
+                                data = "SMS:$phoneNumber".toUri()
                             }
                             context.startActivity(smsIntent)
                         } catch (e: Exception) {
@@ -210,7 +305,9 @@ fun ContactProfileScreen(
                             Toast.makeText(context, "No messaging app found", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    modifier = Modifier.weight(1f).height(48.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
                     shape = RoundedCornerShape(24.dp)
                 ) {
                     Icon(
@@ -219,7 +316,7 @@ fun ContactProfileScreen(
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Message", style = MaterialTheme.typography.labelLarge)
+                    Text("Send Message", style = MaterialTheme.typography.labelLarge)
                 }
             }
 
@@ -392,4 +489,141 @@ private fun CallHistoryItem(call: CallLogHelper.CallLogItem) {
 
 private fun formatProfileDuration(seconds: Long): String {
     return if (seconds >= 60) "${seconds / 60}m ${seconds % 60}s" else "${seconds}s"
+}
+
+@Preview(showBackground = true)
+@Composable
+fun ContactProfileScreenSingleSimPreview() {
+    AlibiTheme {
+        val sampleCalls = listOf(
+            CallLogHelper.CallLogItem(
+                id = 1L,
+                number = "+1 555-019-9100",
+                type = CallLog.Calls.OUTGOING_TYPE,
+                date = System.currentTimeMillis() - 3600000L,
+                duration = 125L,
+                name = "Jane Doe"
+            ),
+            CallLogHelper.CallLogItem(
+                id = 2L,
+                number = "+1 555-019-9100",
+                type = CallLog.Calls.INCOMING_TYPE,
+                date = System.currentTimeMillis() - 86400000L,
+                duration = 42L,
+                name = "Jane Doe"
+            )
+        )
+        val mockHandle = android.telecom.PhoneAccountHandle(
+            android.content.ComponentName("com.warhuman.alibi", "CallService"), "sim1"
+        )
+        ContactProfileContent(
+            phoneNumber = "+1 555-019-9100",
+            displayName = "Jane Doe",
+            simAccounts = listOf(TelecomHelper.SimAccount(mockHandle, "SIM 1", "tel:+15550199100")),
+            contactCallHistory = sampleCalls,
+            isLoading = false,
+            onBackClick = {},
+            onInitiateCall = {}
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun ContactProfileScreenMultiSimPreview() {
+    AlibiTheme {
+        val sampleCalls = listOf(
+            CallLogHelper.CallLogItem(
+                id = 1L,
+                number = "+1 555-019-9100",
+                type = CallLog.Calls.OUTGOING_TYPE,
+                date = System.currentTimeMillis() - 3600000L,
+                duration = 125L,
+                name = "Jane Doe"
+            )
+        )
+        val mockHandle1 = android.telecom.PhoneAccountHandle(
+            android.content.ComponentName("com.warhuman.alibi", "CallService"), "sim1"
+        )
+        val mockHandle2 = android.telecom.PhoneAccountHandle(
+            android.content.ComponentName("com.warhuman.alibi", "CallService"), "sim2"
+        )
+        ContactProfileContent(
+            phoneNumber = "+1 555-019-9100",
+            displayName = "Jane Doe",
+            simAccounts = listOf(
+                TelecomHelper.SimAccount(mockHandle1, "SIM 1", "tel:+15550199100"),
+                TelecomHelper.SimAccount(mockHandle2, "SIM 2", "tel:+15550199200")
+            ),
+            contactCallHistory = sampleCalls,
+            isLoading = false,
+            onBackClick = {},
+            onInitiateCall = {}
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun ContactProfileScreenNoSimPreview() {
+    AlibiTheme {
+        val sampleCalls = listOf(
+            CallLogHelper.CallLogItem(
+                id = 1L,
+                number = "+1 555-019-9100",
+                type = CallLog.Calls.MISSED_TYPE,
+                date = System.currentTimeMillis() - 3600000L,
+                duration = 0L,
+                name = "Jane Doe"
+            )
+        )
+        ContactProfileContent(
+            phoneNumber = "+1 555-019-9100",
+            displayName = "Jane Doe",
+            simAccounts = emptyList(),
+            contactCallHistory = sampleCalls,
+            isLoading = false,
+            onBackClick = {},
+            onInitiateCall = {}
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun ContactProfileScreenThreeSimsPreview() {
+    AlibiTheme {
+        val sampleCalls = listOf(
+            CallLogHelper.CallLogItem(
+                id = 1L,
+                number = "+1 555-019-9100",
+                type = CallLog.Calls.OUTGOING_TYPE,
+                date = System.currentTimeMillis() - 3600000L,
+                duration = 125L,
+                name = "Jane Doe"
+            )
+        )
+        val mockHandle1 = android.telecom.PhoneAccountHandle(
+            android.content.ComponentName("com.warhuman.alibi", "CallService"), "sim1"
+        )
+        val mockHandle2 = android.telecom.PhoneAccountHandle(
+            android.content.ComponentName("com.warhuman.alibi", "CallService"), "sim2"
+        )
+        val mockHandle3 = android.telecom.PhoneAccountHandle(
+            android.content.ComponentName("com.warhuman.alibi", "CallService"), "esim1"
+        )
+        ContactProfileContent(
+            phoneNumber = "+1 555-019-9100",
+            displayName = "Jane Doe",
+            simAccounts = listOf(
+                TelecomHelper.SimAccount(mockHandle1, "SIM 1", "tel:+15550199100"),
+                TelecomHelper.SimAccount(mockHandle2, "SIM 2", "tel:+15550199200"),
+                TelecomHelper.SimAccount(mockHandle3, "eSIM 1", "tel:+15550199300")
+            ),
+            contactCallHistory = sampleCalls,
+            isLoading = false,
+            onBackClick = {},
+            onInitiateCall = {}
+        )
+    }
 }

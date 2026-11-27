@@ -19,11 +19,13 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.SimulationPhase
 import com.warhuman.alibi.ui.components.*
+import com.warhuman.alibi.ui.theme.AlibiTheme
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.seconds
 
@@ -192,10 +194,17 @@ fun ActiveCallScreen(
 
                 Spacer(modifier = Modifier.height(32.dp))
 
+                val activeSimLabel = remember(callInfo?.simHandle) {
+                    callInfo?.simHandle?.let { handle ->
+                        handle.id.takeIf { it.isNotBlank() && !it.startsWith("REAL_") && it != "SIMULATED_ACCOUNT" }
+                    }
+                }
+
                 CallHeader(
                     statusText = statusText,
                     displayName = callInfo?.name ?: "",
-                    phoneNumber = displayPhoneNumber
+                    phoneNumber = displayPhoneNumber,
+                    simLabel = activeSimLabel
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -223,6 +232,30 @@ fun ActiveCallScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun ActiveCallScreenPreview() {
+    AlibiTheme {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CallHeader(
+                    statusText = "Active call",
+                    displayName = "Jane Doe",
+                    phoneNumber = "+1 555-019-9100",
+                    simLabel = "SIM 1"
+                )
             }
         }
     }

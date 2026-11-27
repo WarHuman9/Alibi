@@ -24,9 +24,11 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.warhuman.alibi.ui.theme.AlibiTheme
 
 @Composable
 fun HoldBadge(
@@ -122,7 +124,8 @@ fun MultiCallSwapBanner(
 fun CallHeader(
     statusText: String,
     displayName: String,
-    phoneNumber: String
+    phoneNumber: String,
+    simLabel: String? = null
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -159,6 +162,21 @@ fun CallHeader(
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 textAlign = TextAlign.Center
             )
+        }
+
+        if (!simLabel.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            ) {
+                Text(
+                    text = simLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
         }
     }
 }
@@ -294,4 +312,60 @@ fun PulsingAvatar(infiniteTransition: InfiniteTransition, isExpanded: Boolean) {
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
     )
+}
+
+@Preview(showBackground = true)
+@Composable
+fun HoldBadgePreview() {
+    AlibiTheme {
+        Box(modifier = Modifier.padding(16.dp)) {
+            HoldBadge(isHolding = true, onToggleHold = {})
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun MultiCallSwapBannerPreview() {
+    AlibiTheme {
+        Box(modifier = Modifier.padding(16.dp)) {
+            MultiCallSwapBanner(
+                holdingCallName = "Alice Smith",
+                holdingCallNumber = "+1 555-019-9200",
+                onSwap = {}
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun CallHeaderComponentPreview() {
+    AlibiTheme {
+        Box(modifier = Modifier.padding(16.dp)) {
+            CallHeader(
+                statusText = "Active call",
+                displayName = "John Doe",
+                phoneNumber = "+1 555-019-9100",
+                simLabel = "SIM 1"
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun CallControlsPreview() {
+    AlibiTheme {
+        Box(modifier = Modifier.padding(16.dp)) {
+            CallControls(
+                visible = true,
+                isMuted = false,
+                speakerOn = true,
+                isCloaking = false,
+                onToggleMute = {},
+                onToggleSpeaker = {}
+            )
+        }
+    }
 }
