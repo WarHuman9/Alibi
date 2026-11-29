@@ -10,9 +10,7 @@ plugins {
  *  and few tasks like rendering Compose Previews needs compileSdk 37
  *  TODO: This logic need to be removed after sometime new updates rolls */
 val isRenderPreview = gradle.startParameter.taskNames.any { task ->
-    task.contains("compileReleaseSources") ||
-    task.contains("compileDebugKotlin") ||
-    task.contains("compileReleaseKotlin") // Task(s) invokes while compiling the Compose Preview
+    task.contains("compileReleaseSources") // Task(s) invokes while compiling the Compose Preview
 }
 
 android {

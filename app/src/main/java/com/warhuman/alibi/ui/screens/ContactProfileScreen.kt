@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.*
+import androidx.compose.material3.ListItem
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,11 +32,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.warhuman.alibi.MainActivity
 import com.warhuman.alibi.telecom.CallMetadata
@@ -223,26 +223,39 @@ fun ContactProfileContent(
                 // 1. Call Action Block
                 when {
                     simAccounts.size > 1 -> {
-                        OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            simAccounts.forEach { sim ->
-                                FilledTonalButton(
-                                    onClick = { onInitiateCall(sim.handle) },
-                                    modifier = Modifier
-                                        .height(48.dp),
-                                    shape = RoundedCornerShape(24.dp)
+                            simAccounts.chunked(2).forEach { chunk ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Call,
-                                        contentDescription = "Call",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(sim.label, style = MaterialTheme.typography.labelMedium)
+                                    chunk.forEach { sim ->
+                                        FilledTonalButton(
+                                            onClick = { onInitiateCall(sim.handle) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp),
+                                            shape = RoundedCornerShape(24.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Call,
+                                                contentDescription = "Call",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = sim.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -291,9 +304,8 @@ fun ContactProfileContent(
                 Button(
                     onClick = {
                         try {
-                            val smsIntent = Intent(Intent.ACTION_SENDTO).apply {
-                                data = "SMS:$phoneNumber".toUri()
-                            }
+                            val smsIntent = Intent(Intent.ACTION_SENDTO,
+                                "smsto:$phoneNumber".toUri())
                             context.startActivity(smsIntent)
                         } catch (e: Exception) {
                             Log.e("ContactProfileScreen", "Failed to launch SMS app", e)
@@ -408,13 +420,6 @@ private fun CallHistoryItem(call: CallLogHelper.CallLogItem) {
     }
 
     ListItem(
-        headlineContent = {
-            Text(
-                text = directionText,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-        },
         supportingContent = {
             Column {
                 Text(
@@ -479,7 +484,13 @@ private fun CallHistoryItem(call: CallLogHelper.CallLogItem) {
                 }
             }
         }
-    )
+    ) {
+        Text(
+            text = directionText,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
 }
 
 private fun formatProfileDuration(seconds: Long): String {
