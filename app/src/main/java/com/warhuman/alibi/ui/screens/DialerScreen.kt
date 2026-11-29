@@ -41,6 +41,7 @@ import com.warhuman.alibi.ui.MainViewModel
 import com.warhuman.alibi.telecom.CallMetadata
 import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.TelecomHelper
+import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.util.CallLogHelper
 import com.warhuman.alibi.util.ContactResolver
 import androidx.compose.ui.tooling.preview.Preview
@@ -86,6 +87,7 @@ private fun DialerScreenContent(
     val scope = rememberCoroutineScope()
     val isInspectionMode = androidx.compose.ui.platform.LocalInspectionMode.current
     val telecomHelper = remember { if (!isInspectionMode) TelecomHelper(context) else null }
+    val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
     val callLogHelper = remember { CallLogHelper.getInstance(context) }
     
     val isBusy by CallStateManager.isBusy.collectAsStateWithLifecycle()
@@ -120,17 +122,18 @@ private fun DialerScreenContent(
         rawRecentCalls?.let { callLogHelper.groupCallsByDay(it) }
     }
     
-    val simAccounts = remember { mutableStateListOf<TelecomHelper.SimAccount>() }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+    val fallbackFlow = remember { kotlinx.coroutines.flow.flowOf(emptyList<TelecomHelper.SimAccount>()) }
+    val simAccounts by (telecomHelper?.liveSimAccounts ?: fallbackFlow)
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    var selectedSim by remember { mutableStateOf<TelecomHelper.SimAccount?>(null) }
 
-    @SuppressLint("MissingPermission")
-    LaunchedEffect(lifecycleState) {
-        if (!isInspectionMode && lifecycleState == Lifecycle.State.RESUMED && telecomHelper != null) {
-            val accounts = telecomHelper.getCallCapableSims()
-            simAccounts.clear()
-            simAccounts.addAll(accounts)
-        }
+    LaunchedEffect(simAccounts) {
+        val currentHandle = selectedSim?.handle ?: telecomPrefs?.getPersistedSimHandle()
+        selectedSim = if (currentHandle != null) {
+            simAccounts.find { it.handle == currentHandle }
+        } else {
+            simAccounts.find { it.handle.id == telecomHelper?.getPreferredSimId() }
+        } ?: simAccounts.firstOrNull()
     }
     
     // --- UI State ---
@@ -139,7 +142,6 @@ private fun DialerScreenContent(
     
     val isLoading = groupedCalls == null
     val displayCalls = groupedCalls ?: emptyList()
-    var selectedSim by remember { mutableStateOf<TelecomHelper.SimAccount?>(null) }
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -152,12 +154,6 @@ private fun DialerScreenContent(
     LaunchedEffect(shouldLoadMore) {
         if (shouldLoadMore && (rawRecentCalls?.size ?: 0) >= callLimit) {
             callLimit += 200
-        }
-    }
-
-    LaunchedEffect(simAccounts.size) {
-        if (selectedSim == null && simAccounts.isNotEmpty() && telecomHelper != null) {
-            selectedSim = simAccounts.find { it.handle.id == telecomHelper.getPreferredSimId() } ?: simAccounts.firstOrNull()
         }
     }
 
@@ -289,12 +285,17 @@ private fun DialerScreenContent(
                 onSimSelected = { 
                     selectedSim = it
                     telecomHelper?.setPreferredSimId(it.handle.id)
+                    telecomPrefs?.setPersistedSimHandle(it.handle, it.label)
                 },
                 onCallClick = { 
                     if (isCallEnabled && !isBusy) {
                         if (!systemStatus.isPhonePermissionsGranted) {
                             Toast.makeText(context, "Phone permission required", Toast.LENGTH_LONG).show()
                             (context as? MainActivity)?.triggerRepair()
+                        } else if (telecomHelper?.isAirplaneModeOn() == true) {
+                            Toast.makeText(context, "Airplane mode is active. Disable it to place real calls.", Toast.LENGTH_SHORT).show()
+                        } else if (telecomHelper?.isRealCallCapable(selectedSim?.handle) == false) {
+                            Toast.makeText(context, "No active SIM available for real calls.", Toast.LENGTH_SHORT).show()
                         } else {
                             scope.launch {
                                 // Inject optimistic metadata for real call to enable UI tracking
@@ -315,6 +316,7 @@ private fun DialerScreenContent(
                                     CallStateManager.removeCall(callId)
                                 } catch (e: Exception) {
                                     Log.e("DialerScreen", "Failed to place real call", e)
+                                    Toast.makeText(context, "Failed to place call: ${e.message}", Toast.LENGTH_SHORT).show()
                                     CallStateManager.removeCall(callId)
                                 }
                             }

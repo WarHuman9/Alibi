@@ -108,10 +108,6 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
     var callTypeMetadata by rememberSaveable { mutableIntStateOf(0) } // 0: Voice, 1: Video
     var callOrigin by rememberSaveable { mutableIntStateOf(0) } // 0: Cell, 1: Wi-Fi
 
-    // SIM Selection
-    val simAccounts = remember { mutableStateListOf<TelecomHelper.SimAccount>() }
-    var selectedSim by remember { mutableStateOf<TelecomHelper.SimAccount?>(null) }
-
     // --- Live Timing logic ---
     var isTimeManuallySet by rememberSaveable { mutableStateOf(false) }
     var selectedSeconds by rememberSaveable { mutableIntStateOf(Calendar.getInstance().get(Calendar.SECOND)) }
@@ -130,47 +126,61 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
         onSecondsChange = { selectedSeconds = it }
     )
 
-    // --- Lifecycle Sync ---
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
-    LaunchedEffect(lifecycleState) {
-        if (!isInspectionMode) {
-            isDialerHeld = RoleHelper.isDialerRoleHeld(context)
-        } else if (simAccounts.isEmpty()) {
+    val fallbackFlow = remember { kotlinx.coroutines.flow.flowOf(emptyList<TelecomHelper.SimAccount>()) }
+    val liveSims by (telecomHelper?.liveSimAccounts ?: fallbackFlow)
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val simAccounts = remember(liveSims, isInspectionMode) {
+        if (isInspectionMode) {
             val mockHandle1 = android.telecom.PhoneAccountHandle(
                 android.content.ComponentName("com.warhuman.alibi", "CallService"), "sim1"
             )
             val mockHandle2 = android.telecom.PhoneAccountHandle(
                 android.content.ComponentName("com.warhuman.alibi", "CallService"), "esim"
             )
-            simAccounts.clear()
-            simAccounts.addAll(listOf(
+            listOf(
                 TelecomHelper.SimAccount(mockHandle1, "SIM 1", "tel:+15550199100"),
                 TelecomHelper.SimAccount(mockHandle2, "eSIM", "tel:+15550199200")
-            ))
-            selectedSim = simAccounts.firstOrNull()
-        }
-        if (telecomHelper != null) {
-            val accounts = telecomHelper.getCallCapableSims()
-            simAccounts.clear()
-            simAccounts.addAll(accounts)
-            if (selectedSim == null || !simAccounts.any { it.handle == selectedSim?.handle }) {
-                val currentHandle = selectedSim?.handle ?: telecomPrefs?.getPersistedSimHandle()
-                selectedSim = if (currentHandle != null) {
-                    simAccounts.find { it.handle == currentHandle }
-                } else {
-                    simAccounts.find { it.handle.id == telecomHelper.getPreferredSimId() }
-                } ?: simAccounts.firstOrNull()
+            )
+        } else if (liveSims.isNotEmpty()) {
+            liveSims
+        } else {
+            // Offline / Airplane Mode Fallback: Use Persisted TelecomPrefs Mimic SIM for simulated calls
+            val persistedHandle = telecomPrefs?.getPersistedSimHandle()
+            val persistedLabel = telecomPrefs?.getPersistedSimLabel() ?: "Simulated SIM"
+            if (persistedHandle != null) {
+                listOf(TelecomHelper.SimAccount(persistedHandle, persistedLabel, null))
+            } else {
+                emptyList()
             }
+        }
+    }
+    var selectedSim by remember { mutableStateOf<TelecomHelper.SimAccount?>(null) }
+
+    // --- Lifecycle Sync ---
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(simAccounts, lifecycleState) {
+        if (!isInspectionMode) {
+            isDialerHeld = RoleHelper.isDialerRoleHeld(context)
+
+            val currentHandle = selectedSim?.handle ?: telecomPrefs?.getPersistedSimHandle()
+            selectedSim = if (currentHandle != null) {
+                simAccounts.find { it.handle == currentHandle }
+            } else {
+                simAccounts.find { it.handle.id == telecomHelper?.getPreferredSimId() }
+            } ?: simAccounts.firstOrNull()
 
             // Automatic Network Detection (Smart Defaults)
-            if (lifecycleState == Lifecycle.State.RESUMED) {
+            if (lifecycleState == Lifecycle.State.RESUMED && telecomHelper != null) {
                 val snapshot = telecomHelper.getNetworkSnapshot()
                 if (!showAdvanced) {
                     networkType = if (snapshot.isHdCapable) 1 else 0
                     callOrigin = if (snapshot.isWifiCallingActive) 1 else 0
                 }
             }
+        } else if (selectedSim == null) {
+            selectedSim = simAccounts.firstOrNull()
         }
     }
 
@@ -248,7 +258,7 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
             onSimSelected = { 
                 selectedSim = it
                 telecomHelper?.setPreferredSimId(it.handle.id)
-                telecomPrefs?.setPersistedSimHandle(it.handle)
+                telecomPrefs?.setPersistedSimHandle(it.handle, it.label)
             },
             phoneNumber = phoneNumber,
             onPhoneNumberChange = { phoneNumber = it },
@@ -269,13 +279,6 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
                 timePickerState.hour = now.get(Calendar.HOUR_OF_DAY)
                 timePickerState.minute = now.get(Calendar.MINUTE)
                 selectedSeconds = now.get(Calendar.SECOND)
-                scope.launch { 
-                    if (telecomHelper != null) {
-                        val accounts = telecomHelper.getCallCapableSims()
-                        simAccounts.clear()
-                        simAccounts.addAll(accounts)
-                    }
-                }
             },
             showAdvanced = showAdvanced,
             onAdvancedExpandedChange = { expanded ->

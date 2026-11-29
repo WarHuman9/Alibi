@@ -16,10 +16,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallMade
 import androidx.compose.material.icons.automirrored.rounded.CallMissed
 import androidx.compose.material.icons.automirrored.rounded.CallReceived
+import androidx.compose.material.icons.automirrored.rounded.Message
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.HighQuality
-import androidx.compose.material.icons.rounded.Message
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Wifi
@@ -65,18 +65,9 @@ fun ContactProfileScreen(
     val systemStatus = MainActivity.LocalSystemStatus.current
     val isBusy by CallStateManager.isBusy.collectAsStateWithLifecycle()
 
-    val simAccounts = remember { mutableStateListOf<TelecomHelper.SimAccount>() }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
-
-    @SuppressLint("MissingPermission")
-    LaunchedEffect(lifecycleState) {
-        if (!isInspectionMode && lifecycleState == Lifecycle.State.RESUMED && telecomHelper != null) {
-            val accounts = telecomHelper.getCallCapableSims()
-            simAccounts.clear()
-            simAccounts.addAll(accounts)
-        }
-    }
+    val fallbackFlow = remember { kotlinx.coroutines.flow.flowOf(emptyList<TelecomHelper.SimAccount>()) }
+    val simAccounts by (telecomHelper?.liveSimAccounts ?: fallbackFlow)
+        .collectAsStateWithLifecycle(initialValue = emptyList())
 
     val resolvedName = remember(phoneNumber, contactName) {
         val initial = contactName?.ifBlank { null }
@@ -103,6 +94,10 @@ fun ContactProfileScreen(
         if (!systemStatus.isPhonePermissionsGranted) {
             Toast.makeText(context, "Phone permission required", Toast.LENGTH_LONG).show()
             (context as? MainActivity)?.triggerRepair()
+        } else if (telecomHelper?.isAirplaneModeOn() == true) {
+            Toast.makeText(context, "Airplane mode is active. Disable it to place real calls.", Toast.LENGTH_SHORT).show()
+        } else if (telecomHelper?.isRealCallCapable(handle) == false) {
+            Toast.makeText(context, "Selected SIM is unavailable for real calls.", Toast.LENGTH_SHORT).show()
         } else if (!isBusy) {
             scope.launch {
                 val callId = "REAL_${UUID.randomUUID()}"
@@ -120,6 +115,7 @@ fun ContactProfileScreen(
                     telecomHelper?.placeRealCall(phoneNumber, handle, callId)
                 } catch (e: Exception) {
                     Log.e("ContactProfileScreen", "Failed to place call", e)
+                    Toast.makeText(context, "Failed to place call: ${e.message}", Toast.LENGTH_SHORT).show()
                     CallStateManager.removeCall(callId)
                 }
             }
@@ -137,7 +133,6 @@ fun ContactProfileScreen(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContactProfileContent(
     phoneNumber: String,
@@ -311,7 +306,7 @@ fun ContactProfileContent(
                     shape = RoundedCornerShape(24.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Message,
+                        imageVector = Icons.AutoMirrored.Rounded.Message,
                         contentDescription = "Message",
                         modifier = Modifier.size(20.dp)
                     )

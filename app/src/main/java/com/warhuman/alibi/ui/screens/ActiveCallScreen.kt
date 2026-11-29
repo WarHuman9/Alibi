@@ -1,6 +1,7 @@
 package com.warhuman.alibi.ui.screens
 
 import android.telecom.Call
+import android.telecom.TelecomManager
 import android.util.Log
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -18,15 +19,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.SimulationPhase
+import com.warhuman.alibi.telecom.TelecomHelper
+import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.ui.components.*
 import com.warhuman.alibi.ui.theme.AlibiTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.seconds
 
 @Composable
@@ -197,9 +203,18 @@ fun ActiveCallScreen(
 
                 Spacer(modifier = Modifier.height(32.dp))
 
-                val activeSimLabel = remember(callInfo?.simHandle) {
-                    callInfo?.simHandle?.let { handle ->
-                        handle.id.takeIf { it.isNotBlank() && !it.startsWith("REAL_") && it != "SIMULATED_ACCOUNT" }
+                val context = LocalContext.current
+                val telecomHelper = remember { if (!isInspectionMode) TelecomHelper(context) else null }
+                val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
+
+                val activeSimLabel by produceState<String?>(initialValue = null, key1 = callInfo?.simHandle) {
+                    val handle = callInfo?.simHandle
+                    value = withContext(Dispatchers.IO) {
+                        if (handle != null && telecomHelper != null) {
+                            telecomHelper.resolveSimLabel(handle) ?: telecomPrefs?.getPersistedSimLabel()
+                        } else {
+                            telecomPrefs?.getPersistedSimLabel()
+                        }
                     }
                 }
 

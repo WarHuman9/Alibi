@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.warhuman.alibi.telecom.TelecomHelper
+import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.util.RoleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -35,6 +36,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val context = getApplication<Application>()
     private val telecomHelper = TelecomHelper(context)
+    private val telecomPrefs = TelecomPrefs(context)
 
     private val _systemStatus = MutableStateFlow(SystemStatus())
     val systemStatus = _systemStatus.asStateFlow()
@@ -46,6 +48,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Initial registration attempt on background thread to keep Main thread frame budget clean
         viewModelScope.launch(Dispatchers.IO) {
             telecomHelper.registerPhoneAccount()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun seedSimPrefsIfNeeded() = withContext(Dispatchers.IO) {
+        if (telecomPrefs.getPersistedSimHandle() == null) {
+            try {
+                val simAccounts = telecomHelper.getCallCapableSims()
+                val preferredId = telecomHelper.getPreferredSimId()
+                val defaultSim = if (preferredId != null) {
+                    simAccounts.find { it.handle.id == preferredId } ?: simAccounts.firstOrNull()
+                } else simAccounts.firstOrNull()
+
+                if (defaultSim != null) {
+                    telecomPrefs.setPersistedSimHandle(defaultSim.handle, defaultSim.label)
+                }
+            } catch (_: Exception) {
+                // Ignore if permissions missing
+            }
         }
     }
 
@@ -82,6 +103,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             _systemStatus.update { status }
+
+            if (status.isPhonePermissionsGranted) {
+                seedSimPrefsIfNeeded()
+            }
 
             if (status.isDialerRoleHeld) {
                 telecomHelper.cleanupLegacyAccounts()

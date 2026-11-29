@@ -1,12 +1,17 @@
 package com.warhuman.alibi.telecom
 
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.CallLog
+import android.provider.Settings
 import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
@@ -14,12 +19,20 @@ import android.telephony.TelephonyManager
 import android.Manifest
 import android.annotation.SuppressLint
 import androidx.annotation.RequiresPermission
-import android.provider.CallLog
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.warhuman.alibi.service.SimulatedConnectionService
 import androidx.core.content.edit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.warhuman.alibi.telecom.TelecomConstants.SIMULATED_ACCOUNT_ID
 import com.warhuman.alibi.telecom.TelecomConstants.SIMULATED_ACCOUNT_LABEL
@@ -37,6 +50,98 @@ class TelecomHelper(private val context: Context) {
     private val componentName = ComponentName(context, SimulatedConnectionService::class.java)
     private val phoneAccountHandle = PhoneAccountHandle(componentName, SIMULATED_ACCOUNT_ID)
     private val prefs = context.getSharedPreferences("alibi_telecom_prefs", Context.MODE_PRIVATE)
+
+    /**
+     * Checks if Airplane Mode is currently active on the device.
+     */
+    fun isAirplaneModeOn(): Boolean {
+        return try {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Checks if a specific handle is valid and capable of placing a real hardware phone call.
+     */
+    @SuppressLint("MissingPermission")
+    fun isRealCallCapable(handle: PhoneAccountHandle?): Boolean {
+        if (isAirplaneModeOn() || telecomManager == null) return false
+        return try {
+            val accounts = telecomManager.callCapablePhoneAccounts
+                .filter { it.componentName?.packageName != context.packageName }
+            if (handle == null) {
+                accounts.isNotEmpty()
+            } else {
+                accounts.any { it == handle || it.id == handle.id }
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Reactive Flow that emits live active SIM accounts, automatically updating on
+     * Airplane Mode changes, SIM card state changes, or PhoneAccount registration events.
+     */
+    val liveSimAccounts: Flow<List<SimAccount>> = callbackFlow {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                this@callbackFlow.launch(Dispatchers.IO) {
+                    trySend(getCallCapableSimsSync())
+                }
+            }
+        }
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+            addAction("android.intent.action.SIM_STATE_CHANGED")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                addAction(TelecomManager.ACTION_PHONE_ACCOUNT_REGISTERED)
+                addAction(TelecomManager.ACTION_PHONE_ACCOUNT_UNREGISTERED)
+            }
+        }
+
+        try {
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        } catch (_: Exception) {
+            // Receiver registration safety
+        }
+
+        launch(Dispatchers.IO) {
+            trySend(getCallCapableSimsSync())
+        }
+
+        awaitClose {
+            try {
+                context.unregisterReceiver(receiver)
+            } catch (_: Exception) {}
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun getCallCapableSimsSync(): List<SimAccount> {
+        if (isAirplaneModeOn() || !hasPhonePermissions() || telecomManager == null) {
+            return emptyList()
+        }
+        return try {
+            val accounts = telecomManager.callCapablePhoneAccounts
+                .filter { it.componentName?.packageName != context.packageName }
+
+            accounts.mapIndexedNotNull { index, handle ->
+                val account = telecomManager.getPhoneAccount(handle) ?: return@mapIndexedNotNull null
+                val resolvedLabel = resolveSimLabel(handle) ?: "SIM ${index + 1}"
+                SimAccount(
+                    handle = handle,
+                    label = resolvedLabel,
+                    address = account.address?.schemeSpecificPart
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 
     /**
      * Checks if a specific permission is granted.
@@ -102,29 +207,59 @@ class TelecomHelper(private val context: Context) {
         NetworkSnapshot(isHdCapable = isHd, isWifiCallingActive = isWifiCalling)
     }
 
+    /**
+     * Robustly resolves a human-readable SIM label for a given PhoneAccountHandle.
+     * Tier 1: System PhoneAccount.label (e.g. carrier name or system label)
+     * Tier 2: Option A Relative Index Mapping (sorted by subId) -> "SIM 1", "SIM 2"
+     * Tier 3: Formatted ID fallback ("SIM $id")
+     */
+    fun resolveSimLabel(handle: PhoneAccountHandle?): String? {
+        if (handle == null) return null
+        val id = handle.id
+        if (id.isBlank() || id == "SIMULATED_ACCOUNT" || id.startsWith("REAL_")) return null
+
+        // Tier 1: Try system PhoneAccount.label
+        var resolvedLabel: String? = null
+        if (telecomManager != null) {
+            try {
+                @SuppressLint("MissingPermission")
+                val account = telecomManager.getPhoneAccount(handle)
+                resolvedLabel = account?.label?.toString()?.takeIf { 
+                    it.isNotBlank() && it != "SIMULATED_ACCOUNT" && it != "Alibi Simulated" 
+                }
+            } catch (_: Exception) {
+                // Permission or system lookup failure
+            }
+        }
+
+        if (resolvedLabel != null) return resolvedLabel
+
+        // Tier 2: Option A Relative Index Mapping (0-based sort by numeric ID)
+        if (telecomManager != null) {
+            try {
+                @SuppressLint("MissingPermission")
+                val sortedAccounts = telecomManager.callCapablePhoneAccounts
+                    .filter { it.componentName?.packageName != context.packageName }
+                    .sortedWith(compareBy<PhoneAccountHandle> { it.id.toLongOrNull() ?: Long.MAX_VALUE }.thenBy { it.id })
+
+                val index = sortedAccounts.indexOfFirst { it == handle || it.id == id }
+                if (index >= 0) return "SIM ${index + 1}"
+            } catch (_: Exception) {
+                // System lookup failure
+            }
+        }
+
+        // Tier 3: Formatted ID fallback
+        return when {
+            id.all { char -> char.isDigit() } -> "SIM $id"
+            else -> id
+        }
+    }
+
     @SuppressLint("MissingPermission")
     @RequiresPermission(allOf = [Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_PHONE_NUMBERS])
     suspend fun getCallCapableSims(): List<SimAccount> = withContext(Dispatchers.IO) {
-        if (!hasPhonePermissions() || telecomManager == null) {
-            Log.w(TAG, "getCallCapableSims: Aborted (permissions missing or hardware absent)")
-            return@withContext emptyList()
-        }
-        
-        try {
-            telecomManager.callCapablePhoneAccounts.mapNotNull { handle ->
-                val account = telecomManager.getPhoneAccount(handle) ?: return@mapNotNull null
-                if (handle.componentName?.packageName != context.packageName) {
-                    SimAccount(
-                        handle = handle,
-                        label = account.label?.toString() ?: "Unknown",
-                        address = account.address?.schemeSpecificPart
-                    )
-                } else null
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error fetching SIM accounts", e)
-            emptyList()
-        }
+        getCallCapableSimsSync()
     }
 
     @Suppress("DEPRECATION")
