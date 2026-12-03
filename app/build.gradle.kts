@@ -6,24 +6,9 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-/** This is created as after new update of Gradle & AGP most of the tasks now needs compileSdk 37.1
- *  and few tasks like rendering Compose Previews needs compileSdk 37
- *  TODO: This logic need to be removed after sometime new updates rolls */
-val isRenderPreview = gradle.startParameter.taskNames.any { task ->
-    task.contains("compileReleaseSources") // Task(s) invokes while compiling the Compose Preview
-}
-
 android {
     namespace = "com.warhuman.alibi"
-    if (isRenderPreview) {
-        compileSdk = 37
-    } else {
-        compileSdk {
-            version = release(37) {
-                minorApiLevel = 1 // switch to compileSdk 37.1 for anything else.
-            }
-        }
-    }
+    compileSdk = 37
 
     val localProperties = Properties()
     val localPropertiesFile = rootProject.file("local.properties")
@@ -74,6 +59,7 @@ android {
 
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.adaptive)
     implementation(libs.androidx.compose.adaptive.layout)
