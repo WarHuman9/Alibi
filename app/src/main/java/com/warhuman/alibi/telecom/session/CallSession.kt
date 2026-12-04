@@ -14,4 +14,5 @@ interface CallSession {
     fun hangup()
     fun hold()
     fun resume()
+    fun cleanup() {}
 }

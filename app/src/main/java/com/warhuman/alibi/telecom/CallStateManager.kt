@@ -182,11 +182,12 @@ object CallStateManager {
 
     fun onCallRemoved(call: Call) {
         val id = call.getAlibiId()
-        (CallRepository.getSession(id) as? RealCallSession)?.cleanup()
         removeCall(id)
     }
 
     fun removeCall(id: String) {
+        val session = CallRepository.getSession(id)
+        session?.cleanup()
         CallRepository.removeSession(id)
         if (_currentCallId.value == id) {
             // Smart Promotion: Pick next best call
@@ -281,11 +282,12 @@ object CallStateManager {
     fun setSimulatedCallActive(request: SimulatedCallRequest) {
         val targetId = request.alibiId
         if (CallRepository.getSession(targetId) == null) {
+            val initialName = com.warhuman.alibi.util.ContactResolver.resolveFast(request.phoneNumber, request.callerDisplayName)
             val optimistic = CallMetadata(
                 id = targetId,
                 isSimulated = true,
                 number = request.phoneNumber,
-                name = request.phoneNumber,
+                name = initialName,
                 state = if (request.direction == android.provider.CallLog.Calls.OUTGOING_TYPE) 
                     android.telecom.Call.STATE_DIALING else android.telecom.Call.STATE_RINGING,
                 phase = if (request.direction == android.provider.CallLog.Calls.OUTGOING_TYPE) 
