@@ -159,53 +159,7 @@ class CallLogHelper private constructor(private val context: Context) {
      * with count > 1 and the latest timestamp.
      */
     fun groupCallsByDay(rawCalls: List<CallLogItem>): List<GroupedCallLogItem> {
-        val result = mutableListOf<GroupedCallLogItem>()
-        val groupedMap = mutableMapOf<Pair<String, Long>, MutableList<CallLogItem>>()
-        val keysOrder = mutableListOf<Pair<String, Long>>()
-
-        for (item in rawCalls) {
-            val normalizedNum = ContactResolver.normalizeKey(item.number)
-            val dayKey = getDayKey(item.date)
-            val compositeKey = Pair(normalizedNum, dayKey)
-
-            if (!groupedMap.containsKey(compositeKey)) {
-                groupedMap[compositeKey] = mutableListOf()
-                keysOrder.add(compositeKey)
-            }
-            groupedMap[compositeKey]?.add(item)
-        }
-
-        for (key in keysOrder) {
-            val group = groupedMap[key] ?: continue
-            val latest = group.first()
-            result.add(
-                GroupedCallLogItem(
-                    id = latest.id,
-                    number = latest.number,
-                    name = latest.name,
-                    count = group.size,
-                    date = latest.date,
-                    duration = group.sumOf { it.duration },
-                    type = latest.type,
-                    features = group.fold(0) { acc, elem -> acc or elem.features },
-                    phoneAccountId = latest.phoneAccountId,
-                    phoneAccountComponent = latest.phoneAccountComponent,
-                    calls = group
-                )
-            )
-        }
-        return result
-    }
-
-    private fun getDayKey(timestamp: Long): Long {
-        val cal = Calendar.getInstance().apply {
-            timeInMillis = timestamp
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        return cal.timeInMillis
+        return groupCallsByDayStatic(rawCalls)
     }
 
     /**
@@ -279,6 +233,60 @@ class CallLogHelper private constructor(private val context: Context) {
     companion object {
         private const val TAG = "CallLogHelper"
         private const val DEFAULT_SORT = "${CallLog.Calls.DATE} DESC, ${CallLog.Calls._ID} DESC"
+
+        fun groupCallsByDayStatic(rawCalls: List<CallLogItem>): List<GroupedCallLogItem> {
+            val result = mutableListOf<GroupedCallLogItem>()
+            val groupedMap = mutableMapOf<Pair<String, Long>, MutableList<CallLogItem>>()
+            val keysOrder = mutableListOf<Pair<String, Long>>()
+
+            for (item in rawCalls) {
+                val normalizedNum = ContactResolver.normalizeKey(item.number)
+                val dayKey = getDayKey(item.date)
+                val compositeKey = Pair(normalizedNum, dayKey)
+
+                if (!groupedMap.containsKey(compositeKey)) {
+                    groupedMap[compositeKey] = mutableListOf()
+                    keysOrder.add(compositeKey)
+                }
+                groupedMap[compositeKey]?.add(item)
+            }
+
+            for (key in keysOrder) {
+                val group = groupedMap[key] ?: continue
+                val latest = group.maxByOrNull { it.date } ?: group.first()
+                val resolvedName = latest.name ?: group.firstNotNullOfOrNull { it.name }
+                val resolvedNumber = latest.number.takeIf { it != "Unknown" }
+                    ?: group.firstNotNullOfOrNull { it.number.takeIf { num -> num != "Unknown" } }
+                    ?: latest.number
+                result.add(
+                    GroupedCallLogItem(
+                        id = latest.id,
+                        number = resolvedNumber,
+                        name = resolvedName,
+                        count = group.size,
+                        date = latest.date,
+                        duration = group.sumOf { it.duration },
+                        type = latest.type,
+                        features = group.fold(0) { acc, elem -> acc or elem.features },
+                        phoneAccountId = latest.phoneAccountId,
+                        phoneAccountComponent = latest.phoneAccountComponent,
+                        calls = group
+                    )
+                )
+            }
+            return result
+        }
+
+        private fun getDayKey(timestamp: Long): Long {
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = timestamp
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            return cal.timeInMillis
+        }
         
         private val COLUMNS = arrayOf(
             CallLog.Calls._ID,

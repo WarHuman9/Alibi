@@ -355,7 +355,8 @@ class TelecomHelper(private val context: Context) {
         customStartTime: Long? = null,
         durationSeconds: Long? = null,
         mimicSimHandle: PhoneAccountHandle? = null,
-        features: Int = 0
+        features: Int = 0,
+        callerDisplayName: String? = null
     ) = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             if (telecomManager == null) {
@@ -370,7 +371,8 @@ class TelecomHelper(private val context: Context) {
                 duration = durationSeconds,
                 simHandle = mimicSimHandle,
                 features = features,
-                autoAnswerDelay = 0
+                autoAnswerDelay = 0,
+                callerDisplayName = callerDisplayName
             )
             
             // Task 22: Atomic Metadata Injection
@@ -399,7 +401,8 @@ class TelecomHelper(private val context: Context) {
         customStartTime: Long? = null,
         durationSeconds: Long? = null,
         mimicSimHandle: PhoneAccountHandle? = null,
-        features: Int = 0
+        features: Int = 0,
+        callerDisplayName: String? = null
     ) = withContext(Dispatchers.IO) {
         if (telecomManager == null) {
             Log.e(TAG, "startOutgoingCall: Aborted - Telecom hardware absent")
@@ -413,7 +416,8 @@ class TelecomHelper(private val context: Context) {
             duration = durationSeconds,
             simHandle = mimicSimHandle,
             features = features,
-            autoAnswerDelay = autoAnswerDelay
+            autoAnswerDelay = autoAnswerDelay,
+            callerDisplayName = callerDisplayName
         )
         
         // Task 22: Atomic Metadata Injection

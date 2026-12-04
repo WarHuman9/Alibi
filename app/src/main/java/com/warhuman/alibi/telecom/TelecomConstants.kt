@@ -14,6 +14,7 @@ object TelecomConstants {
     const val EXTRA_CONNECTION_ID = "EXTRA_CONNECTION_ID"
     const val EXTRA_ALIBI_CALL_ID = "EXTRA_ALIBI_CALL_ID"
     const val EXTRA_REAL_CALL = "EXTRA_REAL_CALL"
+    const val EXTRA_CALLER_DISPLAY_NAME = "EXTRA_CALLER_DISPLAY_NAME"
 
     // Notification Extras
     const val EXTRA_PHONE_NUMBER = "extra_phone_number"

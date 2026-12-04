@@ -97,6 +97,7 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
     
     // --- Main States ---
     var phoneNumber by rememberSaveable { mutableStateOf("") }
+    var selectedContactName by rememberSaveable { mutableStateOf<String?>(null) }
     var isDialerHeld by remember { mutableStateOf(if (!isInspectionMode) RoleHelper.isDialerRoleHeld(context) else false) }
     var callDirection by rememberSaveable { mutableIntStateOf(CallLog.Calls.INCOMING_TYPE) }
     var durationSeconds by rememberSaveable { mutableStateOf("") }
@@ -233,6 +234,7 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
     // --- UI Logic ---
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var showContactPicker by remember { mutableStateOf(false) }
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (!isInspectionMode) {
             isDialerHeld = RoleHelper.isDialerRoleHeld(context)
@@ -248,6 +250,16 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
     if (showTimePicker) {
         TimePickerDialog(state = timePickerState, onDismiss = { showTimePicker = false }, onConfirm = { showTimePicker = false })
     }
+    if (showContactPicker) {
+        ContactPickerDialog(
+            onDismissRequest = { showContactPicker = false },
+            onContactSelected = { number, name ->
+                phoneNumber = number
+                selectedContactName = name
+                showContactPicker = false
+            }
+        )
+    }
 
     val formContent = @Composable {
         SetupForm(
@@ -261,7 +273,11 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
                 telecomPrefs?.setPersistedSimHandle(it.handle, it.label)
             },
             phoneNumber = phoneNumber,
-            onPhoneNumberChange = { phoneNumber = it },
+            onPhoneNumberChange = { 
+                phoneNumber = it 
+                selectedContactName = null
+            },
+            onPickContactClick = { showContactPicker = true },
             durationSeconds = durationSeconds,
             onDurationChange = { durationSeconds = it },
             autoAnswerDelay = autoAnswerDelay,
@@ -333,9 +349,9 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
                     scope.launch {
                         try {
                             if (callDirection == CallLog.Calls.OUTGOING_TYPE) {
-                                telecomHelper?.startOutgoingCall(phoneNumber, autoAnswerDelay.toIntOrNull() ?: 0, customTime, duration, selectedSim?.handle, featureFlags)
+                                telecomHelper?.startOutgoingCall(phoneNumber, autoAnswerDelay.toIntOrNull() ?: 0, customTime, duration, selectedSim?.handle, featureFlags, selectedContactName)
                             } else {
-                                telecomHelper?.startIncomingCall(phoneNumber, callDirection, customTime, duration, selectedSim?.handle, featureFlags)
+                                telecomHelper?.startIncomingCall(phoneNumber, callDirection, customTime, duration, selectedSim?.handle, featureFlags, selectedContactName)
                             }
                             onNavigateToCall(phoneNumber)
                         } catch (e: Exception) {
@@ -396,6 +412,7 @@ private fun SetupForm(
     onSimSelected: (TelecomHelper.SimAccount) -> Unit,
     phoneNumber: String,
     onPhoneNumberChange: (String) -> Unit,
+    onPickContactClick: () -> Unit,
     durationSeconds: String,
     onDurationChange: (String) -> Unit,
     autoAnswerDelay: String,
@@ -435,7 +452,11 @@ private fun SetupForm(
             Spacer(Modifier.height(8.dp))
         }
 
-        PhoneNumberField(value = phoneNumber, onValueChange = onPhoneNumberChange)
+        PhoneNumberField(
+            value = phoneNumber, 
+            onValueChange = onPhoneNumberChange,
+            onPickContactClick = onPickContactClick
+        )
 
         Spacer(Modifier.height(8.dp))
 
@@ -526,6 +547,7 @@ fun SetupFormPreview() {
                 onSimSelected = {},
                 phoneNumber = "+1 555-019-9100",
                 onPhoneNumberChange = {},
+                onPickContactClick = {},
                 durationSeconds = "60",
                 onDurationChange = {},
                 autoAnswerDelay = "5",

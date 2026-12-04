@@ -112,7 +112,7 @@ class RealCallSession(
         call.unhold()
     }
 
-    fun cleanup() {
+    override fun cleanup() {
         call.unregisterCallback(callback)
         sessionScope.cancel()
     }

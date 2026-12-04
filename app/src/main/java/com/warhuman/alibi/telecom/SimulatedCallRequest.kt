@@ -6,6 +6,7 @@ import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import com.warhuman.alibi.telecom.TelecomConstants.EXTRA_ALIBI_CALL_ID
 import com.warhuman.alibi.telecom.TelecomConstants.EXTRA_AUTO_ANSWER_DELAY
+import com.warhuman.alibi.telecom.TelecomConstants.EXTRA_CALLER_DISPLAY_NAME
 import com.warhuman.alibi.telecom.TelecomConstants.EXTRA_CALL_FEATURES
 import com.warhuman.alibi.telecom.TelecomConstants.EXTRA_CALL_TYPE
 import com.warhuman.alibi.telecom.TelecomConstants.EXTRA_CUSTOM_START_TIME
@@ -27,12 +28,14 @@ data class SimulatedCallRequest(
     val simHandle: PhoneAccountHandle? = null,
     val features: Int = 0,
     val autoAnswerDelay: Int = 0,
+    val callerDisplayName: String? = null,
     val alibiId: String = "ALIBI_${UUID.randomUUID()}"
 ) {
     fun toBundle(): Bundle = Bundle().apply {
         putString(EXTRA_PHONE_NUMBER, phoneNumber)
         putInt(EXTRA_CALL_TYPE, direction)
         putString(EXTRA_ALIBI_CALL_ID, alibiId)
+        callerDisplayName?.let { putString(EXTRA_CALLER_DISPLAY_NAME, it) }
         
         startTime?.let { putLong(EXTRA_CUSTOM_START_TIME, it) }
         duration?.let { putLong(EXTRA_INTENDED_DURATION, it) }
@@ -84,6 +87,7 @@ data class SimulatedCallRequest(
                 simHandle = simHandle,
                 features = getInt(EXTRA_CALL_FEATURES, 0),
                 autoAnswerDelay = getInt(EXTRA_AUTO_ANSWER_DELAY, 0),
+                callerDisplayName = getString(EXTRA_CALLER_DISPLAY_NAME),
                 alibiId = getString(EXTRA_ALIBI_CALL_ID) ?: "ALIBI_${System.currentTimeMillis()}"
             )
         }
