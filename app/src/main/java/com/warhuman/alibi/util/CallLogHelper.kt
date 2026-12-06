@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -98,6 +99,69 @@ class CallLogHelper private constructor(private val context: Context) {
     }
     .flowOn(Dispatchers.IO)
     .conflate()
+
+    /**
+     * Returns a Flow that emits recent calls grouped by day on Dispatchers.IO.
+     */
+    fun getGroupedRecentCallsFlow(limit: Int = 200): Flow<List<GroupedCallLogItem>> {
+        return getRecentCallsFlow(limit)
+            .map { rawCalls -> groupCallsByDayStatic(rawCalls) }
+            .flowOn(Dispatchers.IO)
+    }
+
+    /**
+     * Returns a Flow that emits recent calls filtered for a specific phone number on Dispatchers.IO.
+     */
+    fun getRecentCallsForNumberFlow(phoneNumber: String, limit: Int = 200): Flow<List<CallLogItem>> {
+        val targetKey = ContactResolver.normalizeKey(phoneNumber)
+        val targetDigits = phoneNumber.filter { it.isDigit() }
+
+        fun filterCalls(calls: List<CallLogItem>): List<CallLogItem> {
+            return calls.filter { item ->
+                val itemKey = ContactResolver.normalizeKey(item.number)
+                val itemDigits = item.number.filter { it.isDigit() }
+                (itemKey.isNotEmpty() && itemKey == targetKey) ||
+                        (targetDigits.length >= 7 && itemDigits.endsWith(targetDigits)) ||
+                        ContactResolver.isSameNumber(item.number, phoneNumber)
+            }.take(limit)
+        }
+
+        return callbackFlow {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    launch {
+                        val allCalls = getRecentCalls(2000)
+                        trySend(filterCalls(allCalls))
+                    }
+                }
+            }
+
+            try {
+                if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED) {
+                    context.contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, observer)
+                } else {
+                    trySend(emptyList())
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error registering ContentObserver for number flow", e)
+                trySend(emptyList())
+            }
+
+            awaitClose {
+                try {
+                    context.contentResolver.unregisterContentObserver(observer)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error unregistering ContentObserver", e)
+                }
+            }
+        }
+        .onStart {
+            val allCalls = getRecentCalls(2000)
+            emit(filterCalls(allCalls))
+        }
+        .flowOn(Dispatchers.IO)
+        .conflate()
+    }
 
     /**
      * Fetches recent calls from the system database.

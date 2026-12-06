@@ -53,7 +53,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -100,10 +102,13 @@ private fun DialerScreenContent(
     var textFieldValue by remember { mutableStateOf(TextFieldValue(text = "")) }
     val phoneNumber = textFieldValue.text
 
+    var dialPadVisible by rememberSaveable { mutableStateOf(false) }
+
     // Sync phoneNumber with deep-links
     LaunchedEffect(deeplinkNumber) {
         deeplinkNumber?.let {
             textFieldValue = TextFieldValue(text = it, selection = TextRange(it.length))
+            dialPadVisible = true
             onConsumeDeeplink()
             selectedTab = PhoneSubTab.RECENTS
         }
@@ -112,15 +117,13 @@ private fun DialerScreenContent(
     // --- Reactive Data ---
     var callLimit by rememberSaveable { mutableIntStateOf(200) }
     val hasCallLogPermission = systemStatus.isCallLogGranted
-    val rawRecentCalls by if (hasCallLogPermission && !isInspectionMode) {
-        callLogHelper.getRecentCallsFlow(callLimit).collectAsStateWithLifecycle(null)
-    } else {
-        remember { mutableStateOf(emptyList()) }
+    val recentCallsFlow = remember(hasCallLogPermission, isInspectionMode) {
+        if (hasCallLogPermission && !isInspectionMode) {
+            callLogHelper.getGroupedRecentCallsFlow(1000)
+        } else null
     }
-    
-    val groupedCalls = remember(rawRecentCalls) {
-        rawRecentCalls?.let { callLogHelper.groupCallsByDay(it) }
-    }
+    val fallbackRecentFlow = remember { kotlinx.coroutines.flow.flowOf(emptyList<CallLogHelper.GroupedCallLogItem>()) }
+    val groupedCalls by (recentCallsFlow ?: fallbackRecentFlow).collectAsStateWithLifecycle(initialValue = null)
     
     val fallbackFlow = remember { kotlinx.coroutines.flow.flowOf(emptyList<TelecomHelper.SimAccount>()) }
     val simAccounts by (telecomHelper?.liveSimAccounts ?: fallbackFlow)
@@ -138,10 +141,11 @@ private fun DialerScreenContent(
     
     // --- UI State ---
     val listState = rememberLazyListState()
-    var dialPadVisible by remember { mutableStateOf(false) }
     
     val isLoading = groupedCalls == null
-    val displayCalls = groupedCalls ?: emptyList()
+    val displayCalls = remember(groupedCalls, callLimit) {
+        (groupedCalls ?: emptyList()).take(callLimit)
+    }
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -152,13 +156,13 @@ private fun DialerScreenContent(
     }
 
     LaunchedEffect(shouldLoadMore) {
-        if (shouldLoadMore && (rawRecentCalls?.size ?: 0) >= callLimit) {
+        if (shouldLoadMore && displayCalls.size >= callLimit) {
             callLimit += 200
         }
     }
 
     // --- Logic Hooks ---
-    BackHandler(enabled = dialPadVisible && phoneNumber.isEmpty()) { dialPadVisible = false }
+    BackHandler(enabled = dialPadVisible) { dialPadVisible = false }
 
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 10)) {
@@ -199,10 +203,14 @@ private fun DialerScreenContent(
                     }
                 } else {
                     val filteredCalls = remember(searchQuery, displayCalls) {
-                        displayCalls.filter { call ->
-                            val resolvedName = ContactResolver.resolveFast(call.number, call.name)
-                            call.number.contains(searchQuery) || 
-                            resolvedName.contains(searchQuery, true)
+                        if (searchQuery.isBlank()) {
+                            displayCalls
+                        } else {
+                            displayCalls.filter { call ->
+                                val resolvedName = ContactResolver.resolveFast(call.number, call.name)
+                                call.number.contains(searchQuery) || 
+                                resolvedName.contains(searchQuery, true)
+                            }
                         }
                     }
                     when (selectedTab) {

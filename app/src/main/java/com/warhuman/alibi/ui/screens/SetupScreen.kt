@@ -30,14 +30,16 @@ import com.warhuman.alibi.ui.components.*
 import com.warhuman.alibi.ui.theme.AlibiTheme
 import com.warhuman.alibi.util.CallLogHelper
 import com.warhuman.alibi.util.RoleHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Isolated ticker component to prevent full-screen recomposition.
+ * Periodic ticker component updating timing state.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,7 +100,7 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
     // --- Main States ---
     var phoneNumber by rememberSaveable { mutableStateOf("") }
     var selectedContactName by rememberSaveable { mutableStateOf<String?>(null) }
-    var isDialerHeld by remember { mutableStateOf(if (!isInspectionMode) RoleHelper.isDialerRoleHeld(context) else false) }
+    var isDialerHeld by remember { mutableStateOf(false) }
     var callDirection by rememberSaveable { mutableIntStateOf(CallLog.Calls.INCOMING_TYPE) }
     var durationSeconds by rememberSaveable { mutableStateOf("") }
     var autoAnswerDelay by rememberSaveable { mutableStateOf("5") }
@@ -163,7 +165,8 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
     LaunchedEffect(simAccounts, lifecycleState) {
         if (!isInspectionMode) {
-            isDialerHeld = RoleHelper.isDialerRoleHeld(context)
+            val isHeld = withContext(Dispatchers.IO) { RoleHelper.isDialerRoleHeld(context) }
+            isDialerHeld = isHeld
 
             val currentHandle = selectedSim?.handle ?: telecomPrefs?.getPersistedSimHandle()
             selectedSim = if (currentHandle != null) {
@@ -237,7 +240,10 @@ fun SetupScreen(onNavigateToCall: (String) -> Unit) {
     var showContactPicker by remember { mutableStateOf(false) }
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (!isInspectionMode) {
-            isDialerHeld = RoleHelper.isDialerRoleHeld(context)
+            scope.launch {
+                val isHeld = withContext(Dispatchers.IO) { RoleHelper.isDialerRoleHeld(context) }
+                isDialerHeld = isHeld
+            }
         }
     }
 

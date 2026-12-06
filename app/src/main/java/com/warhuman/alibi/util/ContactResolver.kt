@@ -44,8 +44,12 @@ object ContactResolver {
         if (num1 == num2) return true
         val k1 = normalizeKey(num1)
         val k2 = normalizeKey(num2)
-        if (k1 == k2) return true
-        if (k1.length >= 7 && k2.length >= 7 && (k1.endsWith(k2) || k2.endsWith(k1))) return true
+        if (k1.isNotEmpty() && k1 == k2) return true
+
+        val d1 = num1.filter { it.isDigit() }
+        val d2 = num2.filter { it.isDigit() }
+        if (d1.isNotEmpty() && d2.isNotEmpty() && d1 == d2) return true
+
         return try {
             PhoneNumberUtils.compare(num1, num2)
         } catch (_: Exception) {

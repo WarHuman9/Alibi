@@ -44,6 +44,7 @@ import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.ui.theme.AlibiTheme
 import com.warhuman.alibi.util.CallLogHelper
 import com.warhuman.alibi.util.ContactResolver
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -76,19 +77,16 @@ fun ContactProfileScreen(
 
     val displayName = resolvedName.ifBlank { phoneNumber.ifBlank { "Unknown" } }
 
-    val rawRecentCalls by if (systemStatus.isCallLogGranted && !isInspectionMode) {
-        callLogHelper.getRecentCallsFlow(1000).collectAsStateWithLifecycle(null)
-    } else {
-        remember { mutableStateOf(emptyList()) }
+    val contactCallHistoryFlow = remember(phoneNumber, systemStatus.isCallLogGranted, isInspectionMode) {
+        if (systemStatus.isCallLogGranted && !isInspectionMode) {
+            callLogHelper.getRecentCallsForNumberFlow(phoneNumber, 200)
+        } else null
     }
+    val fallbackHistoryFlow = remember { flowOf(emptyList<CallLogHelper.CallLogItem>()) }
+    val contactCallHistory by (contactCallHistoryFlow ?: fallbackHistoryFlow)
+        .collectAsStateWithLifecycle(initialValue = if (systemStatus.isCallLogGranted && !isInspectionMode) null else emptyList())
 
-    val isLoading = rawRecentCalls == null
-
-    val contactCallHistory = remember(rawRecentCalls, phoneNumber) {
-        rawRecentCalls?.filter { item ->
-            ContactResolver.isSameNumber(item.number, phoneNumber)
-        }
-    }
+    val isLoading = contactCallHistory == null
 
     val onInitiateCall: (android.telecom.PhoneAccountHandle?) -> Unit = { handle ->
         if (!systemStatus.isPhonePermissionsGranted) {

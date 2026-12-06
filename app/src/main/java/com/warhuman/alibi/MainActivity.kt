@@ -34,6 +34,7 @@ import com.warhuman.alibi.util.RoleHelper
 import android.Manifest
 import android.app.role.RoleManager
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.telecom.Call
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
@@ -63,9 +64,7 @@ class MainActivity : ComponentActivity() {
         // CRITICAL: Pre-register the simulation account before any call attempts.
         viewModel.onTelecomInitialization()
 
-        intent?.data?.schemeSpecificPart?.takeIf {
-            intent.action == Intent.ACTION_DIAL || intent.action == Intent.ACTION_VIEW
-        }?.let { number ->
+        extractPhoneNumberFromIntent(intent)?.let { number ->
             viewModel.onDeeplinkReceived(number)
         }
 
@@ -85,9 +84,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         configureLockscreenFlags()
         
-        intent.data?.schemeSpecificPart?.takeIf {
-            intent.action == Intent.ACTION_DIAL || intent.action == Intent.ACTION_VIEW
-        }?.let { number ->
+        extractPhoneNumberFromIntent(intent)?.let { number ->
             viewModel.onDeeplinkReceived(number)
         }
     }
@@ -237,6 +234,21 @@ class MainActivity : ComponentActivity() {
         val LocalSystemStatus = staticCompositionLocalOf { SystemStatus() }
         private const val TAG = "MainActivity"
 
+        private fun extractPhoneNumberFromIntent(intent: Intent?): String? {
+            if (intent == null) return null
+            val action = intent.action
+            if (action != Intent.ACTION_DIAL && action != Intent.ACTION_VIEW && action != Intent.ACTION_CALL) return null
+
+            val scheme = intent.data?.scheme
+            val dataNumber = if (scheme == "tel" || scheme == "smsto") {
+                intent.data?.schemeSpecificPart?.takeIf { it.isNotBlank() }
+            } else null
+
+            val extraNumber = intent.getStringExtra(Intent.EXTRA_PHONE_NUMBER)?.takeIf { it.isNotBlank() }
+            val rawNumber = dataNumber ?: extraNumber ?: return null
+            return Uri.decode(rawNumber)
+        }
+
         private fun requestDialerRole(activity: Activity, launcher: androidx.activity.result.ActivityResultLauncher<Intent>) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -264,6 +276,7 @@ fun AlibiApp() {
     // Global navigation sync: Navigate to Call Screen for DIALING, RINGING, ACTIVE, or HOLDING calls
     LaunchedEffect(activeCalls) {
         val callToShow = activeCalls.values.find {
+            it.state == Call.STATE_CONNECTING ||
             it.state == Call.STATE_DIALING ||
             it.state == Call.STATE_RINGING ||
             it.state == Call.STATE_ACTIVE ||

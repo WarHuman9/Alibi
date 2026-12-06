@@ -46,7 +46,7 @@ fun ContactsScreen(
 
     val filteredContacts = remember(searchQuery, contacts) {
         val list = contacts ?: emptyList()
-        if (searchQuery.isEmpty()) {
+        if (searchQuery.isBlank()) {
             list
         } else {
             list.filter { it.name.contains(searchQuery, ignoreCase = true) || it.number.contains(searchQuery) }
