@@ -303,6 +303,7 @@ fun AlibiApp() {
                 // 100ms settling debounce to allow smooth call handoffs/preemption without navigation flickering
                 delay(100.milliseconds)
                 val recheckedCall = CallStateManager.activeCalls.value.values.find {
+                    it.state == Call.STATE_CONNECTING ||
                     it.state == Call.STATE_DIALING ||
                     it.state == Call.STATE_RINGING ||
                     it.state == Call.STATE_ACTIVE ||
