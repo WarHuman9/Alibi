@@ -54,10 +54,10 @@ body:
     attributes:
       label: Is Alibi currently set as the default phone app?
       options:
-        - Yes
-        - No
-        - Not sure
-        - Not relevant to this issue
+        - "Yes"
+        - "No"
+        - "Not sure"
+        - "Not relevant to this issue"
     validations:
       required: true
 
