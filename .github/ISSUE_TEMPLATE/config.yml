@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Alibi Discussions & Questions
+    url: https://github.com
+    about: Please search existing issues or open a discussion for general questions before submitting a bug report.

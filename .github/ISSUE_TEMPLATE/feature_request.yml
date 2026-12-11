@@ -1,0 +1,62 @@
+name: ✨ Feature Request
+description: Suggest an idea or enhancement for Alibi's simulation engine, gestures, dialer UI, or settings.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve Alibi! Please share your ideas for new features, hardware/screen gestures, or UI enhancements.
+
+  - type: dropdown
+    id: feature-category
+    attributes:
+      label: Feature Category
+      options:
+        - "Simulation Triggers & Scheduling"
+        - "Gestures & Hardware Buttons (Volume keys, Shake, Screen gestures)"
+        - "Audio & Voice Simulation (Presets, TTS, Background sounds)"
+        - "In-Call Screen UI & Themes"
+        - "Settings & Customization Options"
+        - "Quick Triggers & Automation (Widgets, Quick Settings, Tasker)"
+        - "Call Log Management & Mimicry"
+        - "Default Dialer / Real Call Features"
+        - "Other / Unlisted"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem-use-case
+    attributes:
+      label: Problem Statement or Use Case
+      description: What scenario or problem does this feature solve?
+      placeholder: Describe the situation (e.g. "When I need a quick exit call in a meeting, opening the app takes too long...")
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed-solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you would like the feature, gesture, or UI option to work.
+      placeholder: Detail the new feature, user interface changes, or gesture behavior...
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any alternative ideas, workarounds, or existing tools you've considered.
+      placeholder: e.g., Using third-party automation apps, custom shortcuts, etc.
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Mockups / Additional Context
+      description: Add any screenshots, wireframes, or extra details here.
+    validations:
+      required: false

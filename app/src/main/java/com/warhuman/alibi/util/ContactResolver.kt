@@ -6,7 +6,7 @@ import android.net.Uri
 import android.provider.ContactsContract
 import android.telephony.PhoneNumberUtils
 import android.util.Log
-import android.util.LruCache
+import androidx.collection.LruCache
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,8 +26,35 @@ object ContactResolver {
      * (+1 (555) 019-9100 vs +15550199100) collapse into a single unique key.
      */
     fun normalizeKey(phoneNumber: String): String {
-        val clean = PhoneNumberUtils.normalizeNumber(phoneNumber)
-        return if (!clean.isNullOrBlank()) clean else phoneNumber.replace(Regex("[^0-9+]"), "")
+        val clean = try {
+            PhoneNumberUtils.normalizeNumber(phoneNumber)
+        } catch (_: Exception) {
+            null
+        }
+        val digits = if (!clean.isNullOrBlank()) clean else phoneNumber.replace(Regex("[^0-9+]"), "")
+        return if (digits.length > 10 && (digits.startsWith("+") || digits.startsWith("0"))) digits.takeLast(10) else digits
+    }
+
+    /**
+     * Robust telephonic phone number matcher that checks exact string equality,
+     * normalized key matching, and Android's native PhoneNumberUtils.compare.
+     */
+    fun isSameNumber(num1: String?, num2: String?): Boolean {
+        if (num1.isNullOrBlank() || num2.isNullOrBlank()) return false
+        if (num1 == num2) return true
+        val k1 = normalizeKey(num1)
+        val k2 = normalizeKey(num2)
+        if (k1.isNotEmpty() && k1 == k2) return true
+
+        val d1 = num1.filter { it.isDigit() }
+        val d2 = num2.filter { it.isDigit() }
+        if (d1.isNotEmpty() && d2.isNotEmpty() && d1 == d2) return true
+
+        return try {
+            PhoneNumberUtils.compare(num1, num2)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**
@@ -39,7 +66,13 @@ object ContactResolver {
 
         if (number != null) {
             val key = normalizeKey(number)
-            val cached = cache.get(key)
+            if (callerIdName != null) {
+                synchronized(cache) {
+                    cache.put(key, callerIdName)
+                }
+                return callerIdName
+            }
+            val cached = synchronized(cache) { cache.get(key) }
             if (!cached.isNullOrBlank()) {
                 return cached
             }
@@ -51,18 +84,24 @@ object ContactResolver {
     /**
      * Complete asynchronous contact resolution querying ContactsContract on Dispatchers.IO.
      * Enforces the 4-tier resolution cascade:
-     * 1. LRU Cache (Normalized unique key)
+     * 1. Explicit callerDisplayName or LRU Cache (Normalized unique key)
      * 2. ContactsContract.PhoneLookup query
-     * 3. Network / Device callerDisplayName
-     * 4. Phone number / "Unknown"
+     * 3. Phone number / "Unknown"
      */
     suspend fun resolveName(context: Context, phoneNumber: String?, callerDisplayName: String?): String = withContext(Dispatchers.IO) {
         val number = phoneNumber?.ifBlank { null } ?: return@withContext callerDisplayName?.ifBlank { null } ?: "Unknown"
         val callerIdName = callerDisplayName?.ifBlank { null }
         val key = normalizeKey(number)
 
-        // Tier 1: Check memory cache using normalized key
-        val cached = cache.get(key)
+        // Tier 1: Check explicit callerDisplayName or memory cache using normalized key
+        if (callerIdName != null) {
+            synchronized(cache) {
+                cache.put(key, callerIdName)
+            }
+            return@withContext callerIdName
+        }
+
+        val cached = synchronized(cache) { cache.get(key) }
         if (!cached.isNullOrBlank()) {
             return@withContext cached
         }
@@ -76,15 +115,18 @@ object ContactResolver {
         if (hasPermission) {
             val resolved = queryPhoneLookup(context, number)
             if (!resolved.isNullOrBlank()) {
-                cache.put(key, resolved)
+                synchronized(cache) {
+                    cache.put(key, resolved)
+                }
                 return@withContext resolved
             }
         }
 
-        // Tier 3 & 4: Network/Device Caller ID -> Phone number -> "Unknown"
-        val fallback = callerIdName ?: number
-        cache.put(key, fallback)
-        return@withContext fallback
+        // Tier 3 & 4: Phone number -> "Unknown"
+        synchronized(cache) {
+            cache.put(key, number)
+        }
+        return@withContext number
     }
 
     private fun queryPhoneLookup(context: Context, phoneNumber: String): String? {
@@ -124,20 +166,24 @@ object ContactResolver {
             val contactName = name.ifBlank { null }
             if (num != null && contactName != null) {
                 val key = normalizeKey(num)
-                if (cache.get(key) == null) {
-                    cache.put(key, contactName)
-                    addedCount++
+                synchronized(cache) {
+                    if (cache.get(key) == null) {
+                        cache.put(key, contactName)
+                        addedCount++
+                    }
                 }
             }
         }
-        Log.d(TAG, "warmupCache: Added $addedCount unique items. Current cache size: ${cache.size()}")
+        Log.d(TAG, "warmupCache: Added $addedCount unique items. Current cache size: ${synchronized(cache) { cache.size() }}")
     }
 
     /**
      * Flushes the memory cache when system contacts change.
      */
     fun clearCache() {
-        cache.evictAll()
+        synchronized(cache) {
+            cache.evictAll()
+        }
         Log.d(TAG, "Contact cache cleared")
     }
 }

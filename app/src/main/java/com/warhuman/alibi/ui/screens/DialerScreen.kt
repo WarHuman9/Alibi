@@ -41,6 +41,7 @@ import com.warhuman.alibi.ui.MainViewModel
 import com.warhuman.alibi.telecom.CallMetadata
 import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.TelecomHelper
+import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.util.CallLogHelper
 import com.warhuman.alibi.util.ContactResolver
 import androidx.compose.ui.tooling.preview.Preview
@@ -52,7 +53,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -65,24 +68,28 @@ enum class PhoneSubTab { RECENTS, CONTACTS }
  */
 @Composable
 fun DialerScreen(
-    mainViewModel: MainViewModel = viewModel()
+    mainViewModel: MainViewModel = viewModel(),
+    onNavigateToContactProfile: (phoneNumber: String, contactName: String?) -> Unit = { _, _ -> }
 ) {
     val deeplinkNumber by mainViewModel.deeplinkNumber.collectAsStateWithLifecycle()
     DialerScreenContent(
         deeplinkNumber = deeplinkNumber,
-        onConsumeDeeplink = { mainViewModel.consumeDeeplink() }
+        onConsumeDeeplink = { mainViewModel.consumeDeeplink() },
+        onNavigateToContactProfile = onNavigateToContactProfile
     )
 }
 
 @Composable
 private fun DialerScreenContent(
     deeplinkNumber: String?,
-    onConsumeDeeplink: () -> Unit
+    onConsumeDeeplink: () -> Unit,
+    onNavigateToContactProfile: (phoneNumber: String, contactName: String?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isInspectionMode = androidx.compose.ui.platform.LocalInspectionMode.current
     val telecomHelper = remember { if (!isInspectionMode) TelecomHelper(context) else null }
+    val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
     val callLogHelper = remember { CallLogHelper.getInstance(context) }
     
     val isBusy by CallStateManager.isBusy.collectAsStateWithLifecycle()
@@ -95,10 +102,13 @@ private fun DialerScreenContent(
     var textFieldValue by remember { mutableStateOf(TextFieldValue(text = "")) }
     val phoneNumber = textFieldValue.text
 
+    var dialPadVisible by rememberSaveable { mutableStateOf(false) }
+
     // Sync phoneNumber with deep-links
     LaunchedEffect(deeplinkNumber) {
         deeplinkNumber?.let {
             textFieldValue = TextFieldValue(text = it, selection = TextRange(it.length))
+            dialPadVisible = true
             onConsumeDeeplink()
             selectedTab = PhoneSubTab.RECENTS
         }
@@ -107,36 +117,35 @@ private fun DialerScreenContent(
     // --- Reactive Data ---
     var callLimit by rememberSaveable { mutableIntStateOf(200) }
     val hasCallLogPermission = systemStatus.isCallLogGranted
-    val rawRecentCalls by if (hasCallLogPermission && !isInspectionMode) {
-        callLogHelper.getRecentCallsFlow(callLimit).collectAsStateWithLifecycle(null)
-    } else {
-        remember { mutableStateOf(emptyList()) }
+    val recentCallsFlow = remember(hasCallLogPermission, isInspectionMode) {
+        if (hasCallLogPermission && !isInspectionMode) {
+            callLogHelper.getGroupedRecentCallsFlow(1000)
+        } else null
     }
+    val fallbackRecentFlow = remember { kotlinx.coroutines.flow.flowOf(emptyList<CallLogHelper.GroupedCallLogItem>()) }
+    val groupedCalls by (recentCallsFlow ?: fallbackRecentFlow).collectAsStateWithLifecycle(initialValue = null)
     
-    val groupedCalls = remember(rawRecentCalls) {
-        rawRecentCalls?.let { callLogHelper.groupCallsByDay(it) }
-    }
-    
-    val simAccounts = remember { mutableStateListOf<TelecomHelper.SimAccount>() }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+    val fallbackFlow = remember { kotlinx.coroutines.flow.flowOf(emptyList<TelecomHelper.SimAccount>()) }
+    val simAccounts by (telecomHelper?.liveSimAccounts ?: fallbackFlow)
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    var selectedSim by remember { mutableStateOf<TelecomHelper.SimAccount?>(null) }
 
-    @SuppressLint("MissingPermission")
-    LaunchedEffect(lifecycleState) {
-        if (!isInspectionMode && lifecycleState == Lifecycle.State.RESUMED && telecomHelper != null) {
-            val accounts = telecomHelper.getCallCapableSims()
-            simAccounts.clear()
-            simAccounts.addAll(accounts)
-        }
+    LaunchedEffect(simAccounts) {
+        val currentHandle = selectedSim?.handle ?: telecomPrefs?.getPersistedSimHandle()
+        selectedSim = if (currentHandle != null) {
+            simAccounts.find { it.handle == currentHandle }
+        } else {
+            simAccounts.find { it.handle.id == telecomHelper?.getPreferredSimId() }
+        } ?: simAccounts.firstOrNull()
     }
     
     // --- UI State ---
     val listState = rememberLazyListState()
-    var dialPadVisible by remember { mutableStateOf(false) }
     
     val isLoading = groupedCalls == null
-    val displayCalls = groupedCalls ?: emptyList()
-    var selectedSim by remember { mutableStateOf<TelecomHelper.SimAccount?>(null) }
+    val displayCalls = remember(groupedCalls, callLimit) {
+        (groupedCalls ?: emptyList()).take(callLimit)
+    }
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -147,19 +156,13 @@ private fun DialerScreenContent(
     }
 
     LaunchedEffect(shouldLoadMore) {
-        if (shouldLoadMore && (rawRecentCalls?.size ?: 0) >= callLimit) {
+        if (shouldLoadMore && displayCalls.size >= callLimit) {
             callLimit += 200
         }
     }
 
-    LaunchedEffect(simAccounts.size) {
-        if (selectedSim == null && simAccounts.isNotEmpty() && telecomHelper != null) {
-            selectedSim = simAccounts.find { it.handle.id == telecomHelper.getPreferredSimId() } ?: simAccounts.firstOrNull()
-        }
-    }
-
     // --- Logic Hooks ---
-    BackHandler(enabled = dialPadVisible && phoneNumber.isEmpty()) { dialPadVisible = false }
+    BackHandler(enabled = dialPadVisible) { dialPadVisible = false }
 
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 10)) {
@@ -200,10 +203,14 @@ private fun DialerScreenContent(
                     }
                 } else {
                     val filteredCalls = remember(searchQuery, displayCalls) {
-                        displayCalls.filter { call ->
-                            val resolvedName = ContactResolver.resolveFast(call.number, call.name)
-                            call.number.contains(searchQuery) || 
-                            resolvedName.contains(searchQuery, true)
+                        if (searchQuery.isBlank()) {
+                            displayCalls
+                        } else {
+                            displayCalls.filter { call ->
+                                val resolvedName = ContactResolver.resolveFast(call.number, call.name)
+                                call.number.contains(searchQuery) || 
+                                resolvedName.contains(searchQuery, true)
+                            }
                         }
                     }
                     when (selectedTab) {
@@ -212,19 +219,16 @@ private fun DialerScreenContent(
                                 state = listState,
                                 calls = filteredCalls,
                                 sims = simAccounts,
-                                onCallClick = { 
-                                    textFieldValue = TextFieldValue(text = it, selection = TextRange(it.length))
-                                    dialPadVisible = true
+                                onCallClick = { number, name -> 
+                                    onNavigateToContactProfile(number, name)
                                 }
                             )
                         }
                         PhoneSubTab.CONTACTS -> {
                             ContactsScreen(
                                 searchQuery = searchQuery,
-                                onContactClick = { 
-                                    textFieldValue = TextFieldValue(text = it, selection = TextRange(it.length))
-                                    selectedTab = PhoneSubTab.RECENTS
-                                    dialPadVisible = true
+                                onContactClick = { number, name -> 
+                                    onNavigateToContactProfile(number, name)
                                 }
                             )
                         }
@@ -289,12 +293,17 @@ private fun DialerScreenContent(
                 onSimSelected = { 
                     selectedSim = it
                     telecomHelper?.setPreferredSimId(it.handle.id)
+                    telecomPrefs?.setPersistedSimHandle(it.handle, it.label)
                 },
                 onCallClick = { 
                     if (isCallEnabled && !isBusy) {
                         if (!systemStatus.isPhonePermissionsGranted) {
                             Toast.makeText(context, "Phone permission required", Toast.LENGTH_LONG).show()
                             (context as? MainActivity)?.triggerRepair()
+                        } else if (telecomHelper?.isAirplaneModeOn() == true) {
+                            Toast.makeText(context, "Airplane mode is active. Disable it to place real calls.", Toast.LENGTH_SHORT).show()
+                        } else if (telecomHelper?.isRealCallCapable(selectedSim?.handle) == false) {
+                            Toast.makeText(context, "No active SIM available for real calls.", Toast.LENGTH_SHORT).show()
                         } else {
                             scope.launch {
                                 // Inject optimistic metadata for real call to enable UI tracking
@@ -315,6 +324,7 @@ private fun DialerScreenContent(
                                     CallStateManager.removeCall(callId)
                                 } catch (e: Exception) {
                                     Log.e("DialerScreen", "Failed to place real call", e)
+                                    Toast.makeText(context, "Failed to place call: ${e.message}", Toast.LENGTH_SHORT).show()
                                     CallStateManager.removeCall(callId)
                                 }
                             }
@@ -395,14 +405,19 @@ private fun SearchBar(query: String, onQueryChange: (String) -> Unit, placeholde
 }
 
 @Composable
-fun RecentCallsList(state: LazyListState, calls: List<CallLogHelper.GroupedCallLogItem>, sims: List<TelecomHelper.SimAccount>, onCallClick: (String) -> Unit) {
+fun RecentCallsList(
+    state: LazyListState,
+    calls: List<CallLogHelper.GroupedCallLogItem>,
+    sims: List<TelecomHelper.SimAccount>,
+    onCallClick: (number: String, name: String?) -> Unit
+) {
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         items(calls, key = { it.id }) { call ->
             val sim = sims.find { 
                 it.handle.id == call.phoneAccountId && 
                 it.handle.componentName?.flattenToString() == call.phoneAccountComponent 
             } ?: sims.find { it.handle.id == call.phoneAccountId }
-            RecentCallListItem(call = call, simLabel = sim?.label ?: "Unknown", onClick = { onCallClick(call.number) })
+            RecentCallListItem(call = call, simLabel = sim?.label ?: "Unknown", onClick = { onCallClick(call.number, call.name) })
         }
     }
 }
@@ -556,21 +571,50 @@ private fun DialPadActions(availableSims: List<TelecomHelper.SimAccount>, select
 
     Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            if (availableSims.size > 1) {
-                SimSelector(selectedSim = selectedSim, onClick = { showSimMenu = true })
-                
-                SimSelectionMenu(
-                    expanded = showSimMenu, 
-                    sims = availableSims, 
-                    onDismiss = { showSimMenu = false }, 
-                    onSimSelected = onSimSelected
-                )
-            } else Spacer(Modifier.size(40.dp))
+            when {
+                availableSims.size > 1 -> {
+                    SimSelector(selectedSim = selectedSim, onClick = { showSimMenu = true })
+                    
+                    SimSelectionMenu(
+                        expanded = showSimMenu, 
+                        sims = availableSims, 
+                        onDismiss = { showSimMenu = false }, 
+                        onSimSelected = onSimSelected
+                    )
+                }
+                availableSims.isEmpty() -> {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.SimCard,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "No SIM",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+                }
+                else -> Spacer(Modifier.size(40.dp))
+            }
         }
+
+        val canCall = isCallEnabled
 
         Button(
             onClick = onCallClick,
-            enabled = isCallEnabled,
+            enabled = canCall,
             modifier = Modifier.size(56.dp),
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
@@ -625,7 +669,26 @@ fun DialerScreenPreview() {
     AlibiTheme {
         DialerScreenContent(
             deeplinkNumber = null,
-            onConsumeDeeplink = {}
+            onConsumeDeeplink = {},
+            onNavigateToContactProfile = { _, _ -> }
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun DialPadPreview() {
+    AlibiTheme {
+        DialPad(
+            textFieldValue = TextFieldValue("+15550199100"),
+            onValueChange = {},
+            selectedSim = null,
+            availableSims = emptyList(),
+            isCallEnabled = true,
+            onDigitClick = {},
+            onBackspace = {},
+            onSimSelected = {},
+            onCallClick = {}
         )
     }
 }

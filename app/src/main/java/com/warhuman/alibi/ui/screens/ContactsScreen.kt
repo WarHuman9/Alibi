@@ -18,14 +18,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.warhuman.alibi.util.ContactsHelper
+import com.warhuman.alibi.util.GroupedContact
 import com.warhuman.alibi.MainActivity
 
-data class ContactItem(val name: String, val number: String)
+data class ContactItem(
+    val name: String,
+    val number: String
+)
 
 @Composable
 fun ContactsScreen(
     searchQuery: String = "",
-    onContactClick: (String) -> Unit
+    onContactClick: (phoneNumber: String, contactName: String?) -> Unit
 ) {
     val context = LocalContext.current
     val contactsHelper = remember { ContactsHelper(context) }
@@ -33,15 +37,16 @@ fun ContactsScreen(
     
     val hasPermission = systemStatus.isContactsPermissionGranted
 
-    val contacts by if (hasPermission) {
-        contactsHelper.getContactsFlow().collectAsStateWithLifecycle(initialValue = null)
-    } else {
-        remember { mutableStateOf(emptyList<ContactItem>()) }
+    val contactsFlow = remember(contactsHelper, hasPermission) {
+        if (hasPermission) contactsHelper.getContactsFlow() else null
     }
+    val emptyContactsFlow = remember { kotlinx.coroutines.flow.flowOf(emptyList<ContactItem>()) }
+    val contacts by (contactsFlow ?: emptyContactsFlow)
+        .collectAsStateWithLifecycle(initialValue = if (hasPermission) null else emptyList())
 
     val filteredContacts = remember(searchQuery, contacts) {
         val list = contacts ?: emptyList()
-        if (searchQuery.isEmpty()) {
+        if (searchQuery.isBlank()) {
             list
         } else {
             list.filter { it.name.contains(searchQuery, ignoreCase = true) || it.number.contains(searchQuery) }
@@ -59,7 +64,7 @@ fun ContactsScreen(
     } else {
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             items(filteredContacts) { contact ->
-                ContactListItem(contact = contact, onClick = { onContactClick(contact.number) })
+                ContactListItem(contact = contact, onClick = { onContactClick(contact.number, contact.name) })
             }
         }
     }

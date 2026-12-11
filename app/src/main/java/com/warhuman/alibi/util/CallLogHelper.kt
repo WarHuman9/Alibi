@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -100,6 +101,69 @@ class CallLogHelper private constructor(private val context: Context) {
     .conflate()
 
     /**
+     * Returns a Flow that emits recent calls grouped by day on Dispatchers.IO.
+     */
+    fun getGroupedRecentCallsFlow(limit: Int = 200): Flow<List<GroupedCallLogItem>> {
+        return getRecentCallsFlow(limit)
+            .map { rawCalls -> groupCallsByDayStatic(rawCalls) }
+            .flowOn(Dispatchers.IO)
+    }
+
+    /**
+     * Returns a Flow that emits recent calls filtered for a specific phone number on Dispatchers.IO.
+     */
+    fun getRecentCallsForNumberFlow(phoneNumber: String, limit: Int = 200): Flow<List<CallLogItem>> {
+        val targetKey = ContactResolver.normalizeKey(phoneNumber)
+        val targetDigits = phoneNumber.filter { it.isDigit() }
+
+        fun filterCalls(calls: List<CallLogItem>): List<CallLogItem> {
+            return calls.filter { item ->
+                val itemKey = ContactResolver.normalizeKey(item.number)
+                val itemDigits = item.number.filter { it.isDigit() }
+                (itemKey.isNotEmpty() && itemKey == targetKey) ||
+                        (targetDigits.length >= 7 && itemDigits.endsWith(targetDigits)) ||
+                        ContactResolver.isSameNumber(item.number, phoneNumber)
+            }.take(limit)
+        }
+
+        return callbackFlow {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    launch {
+                        val allCalls = getRecentCalls(2000)
+                        trySend(filterCalls(allCalls))
+                    }
+                }
+            }
+
+            try {
+                if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED) {
+                    context.contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, observer)
+                } else {
+                    trySend(emptyList())
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error registering ContentObserver for number flow", e)
+                trySend(emptyList())
+            }
+
+            awaitClose {
+                try {
+                    context.contentResolver.unregisterContentObserver(observer)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error unregistering ContentObserver", e)
+                }
+            }
+        }
+        .onStart {
+            val allCalls = getRecentCalls(2000)
+            emit(filterCalls(allCalls))
+        }
+        .flowOn(Dispatchers.IO)
+        .conflate()
+    }
+
+    /**
      * Fetches recent calls from the system database.
      */
     fun getRecentCalls(limit: Int = 500): List<CallLogItem> {
@@ -159,53 +223,7 @@ class CallLogHelper private constructor(private val context: Context) {
      * with count > 1 and the latest timestamp.
      */
     fun groupCallsByDay(rawCalls: List<CallLogItem>): List<GroupedCallLogItem> {
-        val result = mutableListOf<GroupedCallLogItem>()
-        val groupedMap = mutableMapOf<Pair<String, Long>, MutableList<CallLogItem>>()
-        val keysOrder = mutableListOf<Pair<String, Long>>()
-
-        for (item in rawCalls) {
-            val normalizedNum = ContactResolver.normalizeKey(item.number)
-            val dayKey = getDayKey(item.date)
-            val compositeKey = Pair(normalizedNum, dayKey)
-
-            if (!groupedMap.containsKey(compositeKey)) {
-                groupedMap[compositeKey] = mutableListOf()
-                keysOrder.add(compositeKey)
-            }
-            groupedMap[compositeKey]?.add(item)
-        }
-
-        for (key in keysOrder) {
-            val group = groupedMap[key] ?: continue
-            val latest = group.first()
-            result.add(
-                GroupedCallLogItem(
-                    id = latest.id,
-                    number = latest.number,
-                    name = latest.name,
-                    count = group.size,
-                    date = latest.date,
-                    duration = group.sumOf { it.duration },
-                    type = latest.type,
-                    features = group.fold(0) { acc, elem -> acc or elem.features },
-                    phoneAccountId = latest.phoneAccountId,
-                    phoneAccountComponent = latest.phoneAccountComponent,
-                    calls = group
-                )
-            )
-        }
-        return result
-    }
-
-    private fun getDayKey(timestamp: Long): Long {
-        val cal = Calendar.getInstance().apply {
-            timeInMillis = timestamp
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        return cal.timeInMillis
+        return groupCallsByDayStatic(rawCalls)
     }
 
     /**
@@ -279,6 +297,60 @@ class CallLogHelper private constructor(private val context: Context) {
     companion object {
         private const val TAG = "CallLogHelper"
         private const val DEFAULT_SORT = "${CallLog.Calls.DATE} DESC, ${CallLog.Calls._ID} DESC"
+
+        fun groupCallsByDayStatic(rawCalls: List<CallLogItem>): List<GroupedCallLogItem> {
+            val result = mutableListOf<GroupedCallLogItem>()
+            val groupedMap = mutableMapOf<Pair<String, Long>, MutableList<CallLogItem>>()
+            val keysOrder = mutableListOf<Pair<String, Long>>()
+
+            for (item in rawCalls) {
+                val normalizedNum = ContactResolver.normalizeKey(item.number)
+                val dayKey = getDayKey(item.date)
+                val compositeKey = Pair(normalizedNum, dayKey)
+
+                if (!groupedMap.containsKey(compositeKey)) {
+                    groupedMap[compositeKey] = mutableListOf()
+                    keysOrder.add(compositeKey)
+                }
+                groupedMap[compositeKey]?.add(item)
+            }
+
+            for (key in keysOrder) {
+                val group = groupedMap[key] ?: continue
+                val latest = group.maxByOrNull { it.date } ?: group.first()
+                val resolvedName = latest.name ?: group.firstNotNullOfOrNull { it.name }
+                val resolvedNumber = latest.number.takeIf { it != "Unknown" }
+                    ?: group.firstNotNullOfOrNull { it.number.takeIf { num -> num != "Unknown" } }
+                    ?: latest.number
+                result.add(
+                    GroupedCallLogItem(
+                        id = latest.id,
+                        number = resolvedNumber,
+                        name = resolvedName,
+                        count = group.size,
+                        date = latest.date,
+                        duration = group.sumOf { it.duration },
+                        type = latest.type,
+                        features = group.fold(0) { acc, elem -> acc or elem.features },
+                        phoneAccountId = latest.phoneAccountId,
+                        phoneAccountComponent = latest.phoneAccountComponent,
+                        calls = group
+                    )
+                )
+            }
+            return result
+        }
+
+        private fun getDayKey(timestamp: Long): Long {
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = timestamp
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            return cal.timeInMillis
+        }
         
         private val COLUMNS = arrayOf(
             CallLog.Calls._ID,

@@ -18,13 +18,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.SimulationPhase
+import com.warhuman.alibi.telecom.TelecomHelper
+import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.ui.components.*
+import com.warhuman.alibi.ui.theme.AlibiTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.seconds
 
 @Composable
@@ -59,10 +66,13 @@ fun ActiveCallScreen(
         Log.d("Alibi_UI", "Screen received state change: callId=$callId, callState=$callState, phase=$simulationPhase, isHolding=$isHolding")
     }
 
+    val isInspectionMode = androidx.compose.ui.platform.LocalInspectionMode.current
     var durationSeconds by remember { mutableLongStateOf(0L) }
     
-    val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
-    val isExpanded = windowAdaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
+    val isExpanded = if (!isInspectionMode) {
+        val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
+        windowAdaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
+    } else false
 
     LaunchedEffect(callState, answerTime) {
         if (callState == Call.STATE_ACTIVE || callState == Call.STATE_HOLDING) {
@@ -192,7 +202,27 @@ fun ActiveCallScreen(
 
                 Spacer(modifier = Modifier.height(32.dp))
 
-                CallHeader(statusText = statusText, phoneNumber = displayPhoneNumber)
+                val context = LocalContext.current
+                val telecomHelper = remember { if (!isInspectionMode) TelecomHelper(context) else null }
+                val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
+
+                val activeSimLabel by produceState<String?>(initialValue = null, key1 = callInfo?.simHandle) {
+                    val handle = callInfo?.simHandle
+                    value = withContext(Dispatchers.IO) {
+                        if (handle != null && telecomHelper != null) {
+                            telecomHelper.resolveSimLabel(handle) ?: telecomPrefs?.getPersistedSimLabel()
+                        } else {
+                            telecomPrefs?.getPersistedSimLabel()
+                        }
+                    }
+                }
+
+                CallHeader(
+                    statusText = statusText,
+                    displayName = callInfo?.name ?: "",
+                    phoneNumber = displayPhoneNumber,
+                    simLabel = activeSimLabel
+                )
 
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -219,6 +249,30 @@ fun ActiveCallScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun ActiveCallScreenPreview() {
+    AlibiTheme {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CallHeader(
+                    statusText = "Active call",
+                    displayName = "Jane Doe",
+                    phoneNumber = "+1 555-019-9100",
+                    simLabel = "SIM 1"
+                )
             }
         }
     }

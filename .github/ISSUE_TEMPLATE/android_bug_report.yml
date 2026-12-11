@@ -1,0 +1,141 @@
+name: 🐛 Bug Report
+description: Report a bug in Alibi, including simulated calls, real calls, volume gestures, lockscreen relaunch, or permissions.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please **do not include real phone numbers, contact names, or sensitive call logs**.
+        *Never use Alibi for real emergency calls.*
+
+  - type: dropdown
+    id: issue-category
+    attributes:
+      label: Primary Issue Category
+      description: What area of the app is affected?
+      options:
+        - "Simulated Call (Fake incoming/outgoing call)"
+        - "Real Call / Default Dialer behavior"
+        - "In-Call Screen UI / Lockscreen Re-launch behavior"
+        - "Volume Button Gesture (Ringtone silence / action)"
+        - "Call Logs & History Sync"
+        - "Settings & Setup Screen"
+        - "Permissions, System Roles & Background Execution"
+        - "App Crash or Freeze"
+        - "Other / Unlisted"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: call-type
+    attributes:
+      label: Call Type involved (if applicable)
+      options:
+        - "Simulated Incoming Call"
+        - "Simulated Outgoing Call"
+        - "Real Carrier Incoming/Outgoing Call"
+        - "Not related to a call"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os-type
+    attributes:
+      label: Android OS / Custom ROM Type
+      description: Custom OS skins handle background full-screen intent overlays and service lifecycles differently.
+      options:
+        - "Stock Android (Google Pixel, Android One)"
+        - "Samsung One UI"
+        - "Xiaomi MIUI / HyperOS"
+        - "Oppo / Realme ColorOS"
+        - "Vivo Funtouch OS / OriginOS"
+        - "OnePlus OxygenOS"
+        - "Custom ROM (LineageOS, GrapheneOS, etc.)"
+        - "Other / Not sure"
+    validations:
+      required: true
+
+  - type: input
+    id: android-version
+    attributes:
+      label: Android Version & API Level
+      placeholder: e.g. Android 14 (API 34)
+    validations:
+      required: true
+
+  - type: input
+    id: device-model
+    attributes:
+      label: Device Manufacturer & Model
+      placeholder: e.g. Samsung Galaxy S23, Xiaomi 13, Pixel 8
+    validations:
+      required: true
+
+  - type: input
+    id: app-version
+    attributes:
+      label: Alibi App Version
+      placeholder: e.g. v1.1-release
+    validations:
+      required: true
+
+  - type: dropdown
+    id: default-dialer-status
+    attributes:
+      label: Is Alibi set as the Default Phone App?
+      options:
+        - "Yes"
+        - "No"
+        - "Not sure"
+        - "Not relevant"
+    validations:
+      required: true
+
+  - type: textarea
+    id: simulation-gesture-details
+    attributes:
+      label: Simulation & Gesture Details (If applicable)
+      description: Mention trigger delay, custom caller ID, volume button gesture state, or screen wake relaunch behavior if relevant.
+      placeholder: e.g. Triggered via 10s timer, screen woke up but InCallActivity failed to relaunch, volume key did not silence ringtone.
+    validations:
+      required: false
+
+  - type: textarea
+    id: steps-to-reproduce
+    attributes:
+      label: Steps to Reproduce
+      description: Steps to recreate the bug. Use fictional or anonymized details only.
+      placeholder: |
+        1. Open Alibi and trigger a simulated call (10s delay).
+        2. Lock the device screen.
+        3. Wait for call trigger and turn screen back on.
+        4. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected Behavior
+      placeholder: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual-behavior
+    attributes:
+      label: Actual Behavior
+      placeholder: What actually happened? (Include error messages or unexpected behavior).
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs-screenshots
+    attributes:
+      label: Logcat / Screenshots
+      description: Attach screenshots or logcat. Make sure all phone numbers, names, and personal info are redacted!
+      render: text
+    validations:
+      required: false
