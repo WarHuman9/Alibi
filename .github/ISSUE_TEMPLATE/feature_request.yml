@@ -1,5 +1,5 @@
-name: Feature request
-description: Suggest an idea or new feature for Alibi.
+name: ✨ Feature Request
+description: Suggest an idea or enhancement for Alibi's simulation engine, gestures, dialer UI, or settings.
 title: "[Feature]: "
 labels:
   - enhancement
@@ -7,39 +7,56 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for helping improve Alibi! Please describe the feature you'd like to see added.
+        Thank you for helping improve Alibi! Please share your ideas for new features, hardware/screen gestures, or UI enhancements.
 
-  - type: textarea
-    id: problem-statement
+  - type: dropdown
+    id: feature-category
     attributes:
-      label: Is your feature request related to a problem?
-      description: A clear and concise description of what the problem is (e.g. "I'm always frustrated when...").
-      placeholder: Describe the problem or inconvenience...
+      label: Feature Category
+      options:
+        - "Simulation Triggers & Scheduling"
+        - "Gestures & Hardware Buttons (Volume keys, Shake, Screen gestures)"
+        - "Audio & Voice Simulation (Presets, TTS, Background sounds)"
+        - "In-Call Screen UI & Themes"
+        - "Settings & Customization Options"
+        - "Quick Triggers & Automation (Widgets, Quick Settings, Tasker)"
+        - "Call Log Management & Mimicry"
+        - "Default Dialer / Real Call Features"
+        - "Other / Unlisted"
     validations:
-      required: false
+      required: true
 
   - type: textarea
-    id: solution
+    id: problem-use-case
     attributes:
-      label: Proposed solution
-      description: A clear and concise description of what you want to happen.
-      placeholder: Describe how the new feature should work...
+      label: Problem Statement or Use Case
+      description: What scenario or problem does this feature solve?
+      placeholder: Describe the situation (e.g. "When I need a quick exit call in a meeting, opening the app takes too long...")
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed-solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you would like the feature, gesture, or UI option to work.
+      placeholder: Detail the new feature, user interface changes, or gesture behavior...
     validations:
       required: true
 
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives considered
-      description: Any alternative solutions or workarounds you've considered.
-      placeholder: What other options have you thought about?
+      label: Alternatives Considered
+      description: Any alternative ideas, workarounds, or existing tools you've considered.
+      placeholder: e.g., Using third-party automation apps, custom shortcuts, etc.
     validations:
       required: false
 
   - type: textarea
     id: additional-context
     attributes:
-      label: Additional context
-      description: Add any mockups, screenshots, or extra context here.
+      label: Mockups / Additional Context
+      description: Add any screenshots, wireframes, or extra details here.
     validations:
       required: false
