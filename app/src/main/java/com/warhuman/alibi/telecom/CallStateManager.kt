@@ -167,13 +167,19 @@ object CallStateManager {
     // --- Session-based entry points ---
 
     fun onCallAdded(call: Call, isSimulated: Boolean? = null, handler: android.os.Handler? = null, context: android.content.Context? = null) {
-        val id = call.getAlibiId()
-        val existingSession = CallRepository.getSession(id)
-        if (existingSession != null && existingSession !is OptimisticCallSession) return
-
+        val rawId = call.getAlibiId()
         val isSimulatedCall = isSimulated ?: (call.details.extras?.containsKey(TelecomConstants.EXTRA_ALIBI_CALL_ID) == true)
         
         if (!isSimulatedCall) {
+            val details = call.details
+            val rawNumber = details.handle?.schemeSpecificPart?.ifBlank { null } ?: "Unknown"
+            val tempMeta = CallMetadata(id = rawId, number = rawNumber, isSimulated = false, isRealCall = true)
+            val optimisticId = CallRepository.findMatchingOptimisticSession(meta = tempMeta)
+            val id = optimisticId ?: rawId
+
+            val existingSession = CallRepository.getSession(id)
+            if (existingSession != null && existingSession !is OptimisticCallSession) return
+
             val session = RealCallSession(call, id, context)
             CallRepository.addSession(session)
             _currentCallId.value = id
@@ -181,7 +187,7 @@ object CallStateManager {
     }
 
     fun onCallRemoved(call: Call) {
-        val id = call.getAlibiId()
+        val id = getCallId(call) ?: call.getAlibiId()
         removeCall(id)
     }
 

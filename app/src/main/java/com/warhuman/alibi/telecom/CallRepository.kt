@@ -21,6 +21,24 @@ object CallRepository {
     private val _sessions = MutableStateFlow<PersistentMap<String, CallSession>>(persistentMapOf())
     val sessions: StateFlow<PersistentMap<String, CallSession>> = _sessions.asStateFlow()
 
+    fun findMatchingOptimisticSession(sessions: Map<String, CallSession> = _sessions.value, meta: CallMetadata): String? {
+        return sessions.entries.find { (_, s) ->
+            if (s !is OptimisticCallSession) return@find false
+            val sMeta = s.metadata.value
+            if (sMeta.isSimulated != meta.isSimulated) return@find false
+
+            val sDigits = sMeta.number.filter { it.isDigit() }
+            val metaDigits = meta.number.filter { it.isDigit() }
+
+            if (sDigits.isNotBlank() && metaDigits.isNotBlank() && sDigits != "0" && metaDigits != "0") {
+                sDigits == metaDigits || (sDigits.length >= 7 && metaDigits.length >= 7 && (sDigits.endsWith(metaDigits) || metaDigits.endsWith(sDigits)))
+            } else {
+                // Fallback for real call when system call details don't have number populated yet
+                !meta.isSimulated && sMeta.isRealCall
+            }
+        }?.key
+    }
+
     fun addSession(session: CallSession) {
         Log.d(TAG, "addSession: ${session.id}")
         
@@ -33,17 +51,15 @@ object CallRepository {
                 if (current[session.id] is OptimisticCallSession) {
                     session.id
                 } else {
-                    current.entries.find { (_, s) ->
-                        s is OptimisticCallSession && s.metadata.value.number == meta.number
-                    }?.key
+                    findMatchingOptimisticSession(current, meta)
                 }
             } else null
 
             if (optimisticId != null) {
                 Log.d(TAG, "Merging optimistic session $optimisticId into new session ${session.id}")
-                current.remove(optimisticId).put(session.id, session)
+                current.removing(optimisticId).putting(session.id, session)
             } else {
-                current.put(session.id, session)
+                current.putting(session.id, session)
             }
         }
 
@@ -54,7 +70,7 @@ object CallRepository {
                 _sessions.update { current ->
                     if (current[session.id] === session) {
                         Log.w(TAG, "Optimistic session ${session.id} timed out. Removing.")
-                        current.remove(session.id)
+                        current.removing(session.id)
                     } else current
                 }
             }
@@ -63,7 +79,7 @@ object CallRepository {
 
     fun removeSession(id: String) {
         Log.d(TAG, "removeSession: $id")
-        _sessions.update { it.remove(id) }
+        _sessions.update { it.removing(id) }
     }
 
     fun getSession(id: String): CallSession? {

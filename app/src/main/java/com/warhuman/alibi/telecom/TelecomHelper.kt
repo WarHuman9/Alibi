@@ -21,7 +21,6 @@ import android.annotation.SuppressLint
 import androidx.annotation.RequiresPermission
 import android.util.Log
 import androidx.core.content.ContextCompat
-import com.warhuman.alibi.service.SimulatedConnectionService
 import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,12 +42,24 @@ import com.warhuman.alibi.telecom.TelecomConstants.SIMULATED_ACCOUNT_LABEL
  */
 class TelecomHelper(private val context: Context) {
 
-    private val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
-    private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-    private val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val telecomManager = try {
+        context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+    } catch (_: Throwable) {
+        null
+    }
+    private val telephonyManager = try {
+        context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+    } catch (_: Throwable) {
+        null
+    }
+    private val connectivityManager = try {
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    } catch (_: Throwable) {
+        null
+    }
     
-    private val componentName = ComponentName(context, SimulatedConnectionService::class.java)
-    private val phoneAccountHandle = PhoneAccountHandle(componentName, SIMULATED_ACCOUNT_ID)
+    private val componentName by lazy { ComponentName(context.packageName, "com.warhuman.alibi.service.SimulatedConnectionService") }
+    private val phoneAccountHandle by lazy { PhoneAccountHandle(componentName, SIMULATED_ACCOUNT_ID) }
     private val prefs = context.getSharedPreferences("alibi_telecom_prefs", Context.MODE_PRIVATE)
 
     /**
@@ -57,7 +68,7 @@ class TelecomHelper(private val context: Context) {
     fun isAirplaneModeOn(): Boolean {
         return try {
             Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -76,7 +87,7 @@ class TelecomHelper(private val context: Context) {
             } else {
                 accounts.any { it == handle || it.id == handle.id }
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -105,7 +116,7 @@ class TelecomHelper(private val context: Context) {
 
         try {
             ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             // Receiver registration safety
         }
 
@@ -116,7 +127,7 @@ class TelecomHelper(private val context: Context) {
         awaitClose {
             try {
                 context.unregisterReceiver(receiver)
-            } catch (_: Exception) {}
+            } catch (_: Throwable) {}
         }
     }
 
@@ -138,7 +149,7 @@ class TelecomHelper(private val context: Context) {
                     address = account.address?.schemeSpecificPart
                 )
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             emptyList()
         }
     }
@@ -227,7 +238,7 @@ class TelecomHelper(private val context: Context) {
                 resolvedLabel = account?.label?.toString()?.takeIf { 
                     it.isNotBlank() && it != "SIMULATED_ACCOUNT" && it != "Alibi Simulated" 
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 // Permission or system lookup failure
             }
         }
@@ -244,7 +255,7 @@ class TelecomHelper(private val context: Context) {
 
                 val index = sortedAccounts.indexOfFirst { it == handle || it.id == id }
                 if (index >= 0) return "SIM ${index + 1}"
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 // System lookup failure
             }
         }
