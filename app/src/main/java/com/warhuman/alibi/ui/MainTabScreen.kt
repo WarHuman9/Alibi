@@ -11,15 +11,27 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffo
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.warhuman.alibi.ui.screens.DialerScreen
 import com.warhuman.alibi.ui.screens.SetupScreen
 
 @Composable
 fun MainTabScreen(
+    deepLinkTarget: Int = 0,
+    viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
     onNavigateToCall: (String) -> Unit,
-    onNavigateToContactProfile: (phoneNumber: String, contactName: String?) -> Unit = { _, _ -> }
+    onNavigateToContactProfile: (phoneNumber: String, contactName: String?) -> Unit = { _, _ -> },
+    onNavigateToSettings: () -> Unit = {}
 ) {
-    var activeTab by rememberSaveable { mutableStateOf("phone") }
+    val initialTab = if (deepLinkTarget == 1) "simulate" else "phone"
+    var activeTab by rememberSaveable(deepLinkTarget) { mutableStateOf(initialTab) }
+    val deeplinkNumber by viewModel.deeplinkNumber.collectAsStateWithLifecycle()
+    
+    LaunchedEffect(deeplinkNumber, deepLinkTarget) {
+        if (deeplinkNumber != null && deepLinkTarget == 1) {
+            activeTab = "simulate"
+        }
+    }
     
     NavigationSuiteScaffold(
         navigationSuiteItems = {
@@ -43,8 +55,16 @@ fun MainTabScreen(
                 .statusBarsPadding()
         ) {
             when (activeTab) {
-                "phone" -> DialerScreen(onNavigateToContactProfile = onNavigateToContactProfile)
-                "simulate" -> SetupScreen(onNavigateToCall = onNavigateToCall)
+                "phone" -> DialerScreen(
+                    onNavigateToContactProfile = onNavigateToContactProfile,
+                    onNavigateToSettings = onNavigateToSettings
+                )
+                "simulate" -> SetupScreen(
+                    deeplinkNumber = deeplinkNumber,
+                    onConsumeDeeplink = viewModel::consumeDeeplink,
+                    onNavigateToCall = onNavigateToCall,
+                    onNavigateToSettings = onNavigateToSettings
+                )
             }
         }
     }

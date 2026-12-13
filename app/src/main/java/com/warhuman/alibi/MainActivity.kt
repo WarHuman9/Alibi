@@ -26,6 +26,7 @@ import com.warhuman.alibi.ui.ContactProfileRoute
 import com.warhuman.alibi.ui.MainTabScreen
 import com.warhuman.alibi.ui.MainTabsRoute
 import com.warhuman.alibi.ui.MainViewModel
+import com.warhuman.alibi.ui.SettingsRoute
 import com.warhuman.alibi.ui.SystemStatus
 import com.warhuman.alibi.ui.screens.ActiveCallScreen
 import com.warhuman.alibi.ui.screens.ContactProfileScreen
@@ -70,9 +71,11 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val status by viewModel.systemStatus.collectAsStateWithLifecycle()
+            val appPrefs = remember { com.warhuman.alibi.telecom.AppPreferences.getInstance(applicationContext) }
+            val themeMode by appPrefs.themeMode.collectAsStateWithLifecycle()
             
             AppOnboarding(status) {
-                AlibiTheme {
+                AlibiTheme(themeMode = themeMode) {
                     AlibiApp()
                 }
             }
@@ -269,9 +272,41 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AlibiApp() {
+fun AlibiApp(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel()) {
     val backStack = rememberNavBackStack(MainTabsRoute)
     val activeCalls by CallStateManager.activeCalls.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val appPrefs = remember(context) { com.warhuman.alibi.telecom.AppPreferences.getInstance(context) }
+    val callScreenStyle by appPrefs.callScreenStyle.collectAsStateWithLifecycle()
+
+    val hasActiveCall = remember(activeCalls) {
+        activeCalls.values.any {
+            it.state == Call.STATE_CONNECTING ||
+            it.state == Call.STATE_DIALING ||
+            it.state == Call.STATE_RINGING ||
+            it.state == Call.STATE_ACTIVE ||
+            it.state == Call.STATE_HOLDING
+        }
+    }
+
+    DisposableEffect(hasActiveCall, callScreenStyle) {
+        val window = (context as? android.app.Activity)?.window
+        if (window != null && hasActiveCall && callScreenStyle == 2) {
+            @Suppress("DEPRECATION")
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        } else if (window != null) {
+            @Suppress("DEPRECATION")
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setBackgroundDrawable(null)
+        }
+        onDispose {
+            val win = (context as? android.app.Activity)?.window
+            @Suppress("DEPRECATION")
+            win?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            win?.setBackgroundDrawable(null)
+        }
+    }
 
     // Global navigation sync: Navigate to Call Screen for DIALING, RINGING, ACTIVE, or HOLDING calls
     LaunchedEffect(activeCalls) {
@@ -318,15 +353,30 @@ fun AlibiApp() {
         }
     }
 
-    val entryProvider: (NavKey) -> NavEntry<NavKey> = remember {
+    val deeplinkNumber by viewModel.deeplinkNumber.collectAsStateWithLifecycle()
+    val deepLinkTarget by appPrefs.deepLinkTarget.collectAsStateWithLifecycle()
+
+    LaunchedEffect(deeplinkNumber, deepLinkTarget) {
+        val number = deeplinkNumber
+        if (number != null && deepLinkTarget == 3) {
+            viewModel.consumeDeeplink()
+            backStack.add(ContactProfileRoute(phoneNumber = number))
+        }
+    }
+
+    val entryProvider: (NavKey) -> NavEntry<NavKey> = remember(deepLinkTarget) {
         { key ->
             @Suppress("UNCHECKED_CAST")
             when (key) {
                 is MainTabsRoute -> NavEntry(key) {
                     MainTabScreen(
+                        deepLinkTarget = deepLinkTarget,
                         onNavigateToCall = { _ -> },
                         onNavigateToContactProfile = { number, name ->
                             backStack.add(ContactProfileRoute(number, name))
+                        },
+                        onNavigateToSettings = {
+                            backStack.add(SettingsRoute)
                         }
                     )
                 } as NavEntry<NavKey>
@@ -337,6 +387,11 @@ fun AlibiApp() {
                     ContactProfileScreen(
                         phoneNumber = key.phoneNumber,
                         contactName = key.contactName,
+                        onBackClick = { backStack.removeLastOrNull() }
+                    )
+                } as NavEntry<NavKey>
+                is SettingsRoute -> NavEntry(key) {
+                    com.warhuman.alibi.ui.screens.SettingsScreen(
                         onBackClick = { backStack.removeLastOrNull() }
                     )
                 } as NavEntry<NavKey>

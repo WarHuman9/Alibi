@@ -22,3 +22,6 @@ data class ContactProfileRoute(
         require(phoneNumber.isNotBlank()) { "ContactProfileRoute requires a non-blank phoneNumber" }
     }
 }
+
+@Serializable
+data object SettingsRoute : NavKey

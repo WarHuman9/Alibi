@@ -24,13 +24,17 @@ data class SystemStatus(
     val isDialerRoleHeld: Boolean = false,
     val isCallLogGranted: Boolean = false,
     val isNotificationsGranted: Boolean = false,
+    val isFullScreenIntentGranted: Boolean = false,
     val isPhonePermissionsGranted: Boolean = false,
     val isContactsPermissionGranted: Boolean = false,
     val isCallPermissionGranted: Boolean = false,
     val isRegistryWarmedUp: Boolean = false,
     val isRepairing: Boolean = false,
     val isLegacyCleanedUp: Boolean = false
-)
+) {
+    val isFullyIntegrated: Boolean
+        get() = isDialerRoleHeld && isCallLogGranted && isNotificationsGranted && isFullScreenIntentGranted && isRegistryWarmedUp
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -89,12 +93,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val isContactsGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
                 val isCallPermissionGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
 
+                val isFsiGranted = RoleHelper.canUseFullScreenIntent(context)
                 val isWarmedUp = telecomHelper.isAccountRegistered()
                 
                 SystemStatus(
                     isDialerRoleHeld = isRoleHeld,
                     isCallLogGranted = isCallLogGranted,
                     isNotificationsGranted = isNotificationsGranted,
+                    isFullScreenIntentGranted = isFsiGranted,
                     isPhonePermissionsGranted = isPhoneGranted,
                     isContactsPermissionGranted = isContactsGranted,
                     isCallPermissionGranted = isCallPermissionGranted,

@@ -1,7 +1,10 @@
 package com.warhuman.alibi.ui
 
+import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.telecom.Call
@@ -12,8 +15,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.warhuman.alibi.telecom.AppPreferences
 import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.SimulationPhase
 import com.warhuman.alibi.telecom.TelecomConstants
@@ -50,7 +55,31 @@ class InCallActivity : ComponentActivity() {
         Log.d("[Alibi_FSI]", "InCallActivity.onCreate: callId=$initialId, action=${intent?.action}, flags=${intent?.flags}, isKeyguardLocked=${keyguardManager?.isKeyguardLocked}, isKeyguardSecure=${keyguardManager?.isKeyguardSecure}")
 
         setContent {
-            AlibiTheme {
+            val context = LocalContext.current
+            val appPrefs = remember(context) { AppPreferences.getInstance(context) }
+            val callScreenStyle by appPrefs.callScreenStyle.collectAsStateWithLifecycle()
+            val themeMode by appPrefs.themeMode.collectAsStateWithLifecycle()
+
+            DisposableEffect(callScreenStyle) {
+                val window = (context as? Activity)?.window
+                if (window != null && callScreenStyle == 2) {
+                    @Suppress("DEPRECATION")
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                    window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                } else if (window != null) {
+                    @Suppress("DEPRECATION")
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                    window.setBackgroundDrawable(null)
+                }
+                onDispose {
+                    val win = (context as? Activity)?.window
+                    @Suppress("DEPRECATION")
+                    win?.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                    win?.setBackgroundDrawable(null)
+                }
+            }
+
+            AlibiTheme(themeMode = themeMode) {
                 val activeCalls by CallStateManager.activeCalls.collectAsStateWithLifecycle()
                 var hasObservedCallSession by remember(currentCallIdState) { mutableStateOf(false) }
 
