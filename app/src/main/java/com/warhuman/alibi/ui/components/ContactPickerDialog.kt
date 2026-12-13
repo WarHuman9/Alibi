@@ -132,7 +132,7 @@ internal fun ContactPickerContent(
                     }
                 } else {
                     val filtered by produceState(
-                        initialValue = emptyList<GroupedContact>(),
+                        initialValue = groupedContacts ?: emptyList(),
                         key1 = searchQuery,
                         key2 = groupedContacts
                     ) {
@@ -235,17 +235,19 @@ internal fun ContactPickerContent(
 @Composable
 fun ContactPickerDialogPreview() {
     AlibiTheme {
-        val sampleContacts = listOf(
-            GroupedContact("Alice Smith", listOf("+1 555-019-9100")),
-            GroupedContact("Bob Johnson", listOf("+1 555-019-9200", "+1 555-019-9201")),
-            GroupedContact("Charlie Brown", listOf("+1 555-019-9300"))
-        )
-        ContactPickerContent(
-            hasPermission = true,
-            groupedContacts = sampleContacts,
-            onDismissRequest = {},
-            onContactSelected = { _, _ -> }
-        )
+        Surface(modifier = Modifier.fillMaxSize()) {
+            val sampleContacts = listOf(
+                GroupedContact("Alice Smith", listOf("+1 555-019-9100")),
+                GroupedContact("Bob Johnson", listOf("+1 555-019-9200", "+1 555-019-9201")),
+                GroupedContact("Charlie Brown", listOf("+1 555-019-9300"))
+            )
+            ContactPickerContent(
+                hasPermission = true,
+                groupedContacts = sampleContacts,
+                onDismissRequest = {},
+                onContactSelected = { _, _ -> }
+            )
+        }
     }
 }
 
@@ -253,11 +255,13 @@ fun ContactPickerDialogPreview() {
 @Composable
 fun ContactPickerDialogNoPermissionPreview() {
     AlibiTheme {
-        ContactPickerContent(
-            hasPermission = false,
-            groupedContacts = emptyList(),
-            onDismissRequest = {},
-            onContactSelected = { _, _ -> }
-        )
+        Surface(modifier = Modifier.fillMaxSize()) {
+            ContactPickerContent(
+                hasPermission = false,
+                groupedContacts = emptyList(),
+                onDismissRequest = {},
+                onContactSelected = { _, _ -> }
+            )
+        }
     }
 }

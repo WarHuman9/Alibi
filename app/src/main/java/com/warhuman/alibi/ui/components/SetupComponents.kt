@@ -10,6 +10,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
@@ -85,9 +86,10 @@ fun SystemStatusDashboard(status: SystemStatus, onRepair: () -> Unit) {
                     StatusRow("Default Dialer Role", status.isDialerRoleHeld)
                     StatusRow("Call Log Access", status.isCallLogGranted)
                     StatusRow("Notification Access", status.isNotificationsGranted)
+                    StatusRow("Lockscreen Pop-Up (FSI)", status.isFullScreenIntentGranted)
                     StatusRow("Registry Warmed Up", status.isRegistryWarmedUp)
 
-                    if (!status.isRegistryWarmedUp && status.isDialerRoleHeld) {
+                    if (!status.isFullyIntegrated) {
                         Spacer(Modifier.height(12.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (status.isRepairing) {
@@ -102,16 +104,59 @@ fun SystemStatusDashboard(status: SystemStatus, onRepair: () -> Unit) {
                                 Icon(Icons.Rounded.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    "Registration pending... Do not close app.", 
+                                    if (!status.isRegistryWarmedUp) "Registration pending... Do not close app." else "Integration incomplete — Repair permissions", 
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Spacer(Modifier.weight(1f))
+                                Spacer(Modifier.width(8.dp))
                                 TextButton(onClick = onRepair) { Text("Repair") }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun IntegrationStatusBanner(
+    status: SystemStatus,
+    onNavigateToSettings: () -> Unit
+) {
+    if (!status.isFullyIntegrated) {
+        Surface(
+            onClick = onNavigateToSettings,
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.error
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "System Integration Incomplete — Tap to fix in Settings",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
