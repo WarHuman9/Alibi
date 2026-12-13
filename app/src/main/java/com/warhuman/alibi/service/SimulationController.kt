@@ -156,12 +156,20 @@ object SimulationController {
     }
 
     private fun startCloakingWatchdog(id: String) {
+        val connection = activeConnections[id] ?: return
+        val appPrefs = com.warhuman.alibi.telecom.AppPreferences.getInstance(connection.context)
+        if (!appPrefs.cloakingEnabled.value) {
+            Log.d(TAG, "Cloaking watchdog disabled in AppPreferences for $id")
+            return
+        }
+
         if (Build.VERSION.SDK_INT >= 35) { // Android 15/16+
-            startTimer(id, "cloaking", 40000L) {
-                val connection = activeConnections[id]
-                if (connection != null && (connection.state == Connection.STATE_DIALING || connection.state == Connection.STATE_RINGING)) {
-                    Log.i(TAG, "Watchdog: Cloaking $id state to ACTIVE to avoid system kill.")
-                    connection.setActive()
+            val delayMs = (appPrefs.cloakingTimingSeconds.value * 1000L).coerceAtLeast(5000L)
+            startTimer(id, "cloaking", delayMs) {
+                val conn = activeConnections[id]
+                if (conn != null && (conn.state == Connection.STATE_DIALING || conn.state == Connection.STATE_RINGING)) {
+                    Log.i(TAG, "Watchdog: Cloaking $id state to ACTIVE after ${delayMs}ms to avoid system kill.")
+                    conn.setActive()
                     CallStateManager.onMuteRequested?.invoke(true)
                 }
             }

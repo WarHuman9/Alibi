@@ -20,7 +20,7 @@ object RoleHelper {
                 val defaultDialer = telecomManager?.defaultDialerPackage
                 defaultDialer != null && context.packageName == defaultDialer
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -33,7 +33,7 @@ object RoleHelper {
             } else {
                 true
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             true
         }
     }

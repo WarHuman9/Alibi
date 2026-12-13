@@ -13,8 +13,9 @@ import android.util.Log
  * Acquires [PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK] when object/ear is near,
  * and releases it when far or when [stop] is called.
  */
-class ProximityController(context: Context) {
+class ProximityController(private val context: Context) {
 
+    private val appPreferences = com.warhuman.alibi.telecom.AppPreferences.getInstance(context)
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     @Volatile private var isRegistered = false
@@ -68,6 +69,10 @@ class ProximityController(context: Context) {
 
     @Synchronized
     fun start() {
+        if (!appPreferences.proximityEnabled.value) {
+            Log.d(TAG, "Proximity listener start aborted: Disabled in AppPreferences")
+            return
+        }
         if (isRegistered) return
         val s = sensor
         if (s != null && sensorManager != null) {
