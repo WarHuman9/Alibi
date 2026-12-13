@@ -1,0 +1,316 @@
+package com.warhuman.alibi.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.warhuman.alibi.MainActivity
+import com.warhuman.alibi.telecom.AppPreferences
+import com.warhuman.alibi.telecom.TelecomHelper
+import com.warhuman.alibi.ui.components.CallStyleInfoSubtext
+import com.warhuman.alibi.ui.components.CallStyleSelectionRow
+import com.warhuman.alibi.ui.components.FsiTutorialDialog
+import com.warhuman.alibi.ui.components.SystemStatusDashboard
+import com.warhuman.alibi.ui.components.ThemeSelectionRow
+import com.warhuman.alibi.ui.theme.AlibiTheme
+import com.warhuman.alibi.util.RoleHelper
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    onBackClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val systemStatus = MainActivity.LocalSystemStatus.current
+    var showFsiTutorial by remember { mutableStateOf(false) }
+
+    if (showFsiTutorial) {
+        FsiTutorialDialog(
+            onDismissRequest = { showFsiTutorial = false },
+            onOpenSystemSettings = {
+                RoleHelper.openFullScreenIntentSettings(context)
+            }
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBackClick) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back"
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .background(MaterialTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Anchor 1: Permanent Diagnostic Dashboard at top of Settings
+            SystemStatusDashboard(
+                status = systemStatus,
+                onRepair = {
+                    if (!systemStatus.isFullScreenIntentGranted) {
+                        RoleHelper.openFullScreenIntentSettings(context)
+                        showFsiTutorial = true
+                    } else {
+                        (context as? MainActivity)?.triggerRepair()
+                    }
+                }
+            )
+
+            HorizontalDivider()
+
+            val appPrefs = remember { AppPreferences.getInstance(context) }
+            val telecomHelper = remember { TelecomHelper(context) }
+            val liveSims by telecomHelper.liveSimAccounts.collectAsStateWithLifecycle(initialValue = emptyList())
+            val preferredSimId by appPrefs.preferredSimId.collectAsStateWithLifecycle()
+            val proximityEnabled by appPrefs.proximityEnabled.collectAsStateWithLifecycle()
+            val cloakingEnabled by appPrefs.cloakingEnabled.collectAsStateWithLifecycle()
+            val cloakingTimingSeconds by appPrefs.cloakingTimingSeconds.collectAsStateWithLifecycle()
+            val deepLinkTarget by appPrefs.deepLinkTarget.collectAsStateWithLifecycle()
+            val themeMode by appPrefs.themeMode.collectAsStateWithLifecycle()
+            val callScreenStyle by appPrefs.callScreenStyle.collectAsStateWithLifecycle()
+
+            SettingsSectionHeader("Telecom & SIM Management")
+            var simDropdownExpanded by remember { mutableStateOf(false) }
+
+            val currentSimAccount = remember(preferredSimId, liveSims) {
+                liveSims.find { it.handle.id == preferredSimId }
+            }
+            val currentLabel = when {
+                preferredSimId == AppPreferences.ASK_EACH_TIME -> "Ask Each Time"
+                currentSimAccount != null -> currentSimAccount.label
+                else -> preferredSimId.replace("_", " ")
+            }
+
+            Surface(
+                onClick = { simDropdownExpanded = true },
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Preferred SIM Mode", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ) {
+                                Text(
+                                    text = "Default",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(currentLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+
+                    Box {
+                        Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+                        DropdownMenu(
+                            expanded = simDropdownExpanded,
+                            onDismissRequest = { simDropdownExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Ask Each Time", fontWeight = if (preferredSimId == AppPreferences.ASK_EACH_TIME) FontWeight.Bold else FontWeight.Normal)
+                                        if (preferredSimId == AppPreferences.ASK_EACH_TIME) {
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    appPrefs.setPreferredSimId(AppPreferences.ASK_EACH_TIME)
+                                    simDropdownExpanded = false
+                                }
+                            )
+                            if (liveSims.isNotEmpty()) {
+                                HorizontalDivider()
+                                liveSims.forEach { sim ->
+                                    val isSelected = sim.handle.id == preferredSimId
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Column {
+                                                    Text(sim.label, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
+                                                    sim.address?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                                }
+                                                if (isSelected) {
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                                }
+                                            }
+                                        },
+                                        onClick = {
+                                            appPrefs.setPreferredSimId(sim.handle.id)
+                                            simDropdownExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            SettingsSectionHeader("Hardware & Protection Control")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { appPrefs.setProximityEnabled(!proximityEnabled) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Proximity Sensor Screen-Off", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    Text("Turns off display during active calls when held to the ear", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = proximityEnabled, onCheckedChange = { appPrefs.setProximityEnabled(it) })
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { appPrefs.setCloakingEnabled(!cloakingEnabled) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("State Cloaking Watchdog", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    Text("Protects background simulated calls from Android 15+ process kills", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = cloakingEnabled, onCheckedChange = { appPrefs.setCloakingEnabled(it) })
+            }
+
+            if (cloakingEnabled) {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    Text("Cloaking Trigger Delay (${cloakingTimingSeconds}s)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Slider(
+                        value = cloakingTimingSeconds.toFloat(),
+                        onValueChange = { appPrefs.setCloakingTimingSeconds(it.toInt()) },
+                        valueRange = 5f..120f,
+                        steps = 22
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Setting trigger delay too high or disabling cloaking may cause Android 15+ to terminate long background simulated calls early.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            SettingsSectionHeader("External Links & Deep-Links")
+            Text("External Phone Number Action Target", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                val targets = listOf("DialPad" to 0, "Simulate" to 1, "SearchBar" to 2, "Profile" to 3)
+                targets.forEachIndexed { index, (label, targetValue) ->
+                    SegmentedButton(
+                        selected = deepLinkTarget == targetValue,
+                        onClick = { appPrefs.setDeepLinkTarget(targetValue) },
+                        shape = SegmentedButtonDefaults.itemShape(index, targets.size)
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            SettingsSectionHeader("Appearance & Customization")
+            Text("App Theme", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ThemeSelectionRow(
+                selectedThemeMode = themeMode,
+                onThemeSelected = { appPrefs.setThemeMode(it) }
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text("Active Call Screen Visual Style", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            CallStyleInfoSubtext()
+            Spacer(modifier = Modifier.height(4.dp))
+            CallStyleSelectionRow(
+                selectedStyle = callScreenStyle,
+                currentThemeMode = themeMode,
+                onStyleSelected = { appPrefs.setCallScreenStyle(it) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary
+    )
+}
+
+@Preview(showBackground = true, heightDp = 1420)
+@Composable
+fun SettingsScreenPreview() {
+    AlibiTheme {
+        SettingsScreen(onBackClick = {})
+    }
+}
