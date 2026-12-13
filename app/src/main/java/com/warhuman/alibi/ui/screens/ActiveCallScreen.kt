@@ -4,6 +4,7 @@ import android.telecom.Call
 import android.util.Log
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -17,6 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -38,9 +41,8 @@ import kotlin.time.Duration.Companion.seconds
 fun ActiveCallScreen(
     callId: String
 ) {
-    val callInfo by remember(callId) { 
-        CallStateManager.getCallMetadata(callId) 
-    }.collectAsStateWithLifecycle(initialValue = null)
+    val activeCallsMap by CallStateManager.activeCalls.collectAsStateWithLifecycle()
+    val callInfo = activeCallsMap[callId]
     
     val isMuted by CallStateManager.isMuted.collectAsStateWithLifecycle()
     val speakerOn by CallStateManager.isSpeakerOn.collectAsStateWithLifecycle()
@@ -49,9 +51,9 @@ fun ActiveCallScreen(
     var lastPhoneNumber by rememberSaveable { mutableStateOf("") }
     var lastDurationText by rememberSaveable { mutableStateOf("00:00") }
 
-    if (callInfo != null) {
-        val num = callInfo!!.number
-        if (num.isNotBlank()) {
+    LaunchedEffect(callInfo?.number) {
+        val num = callInfo?.number
+        if (!num.isNullOrBlank()) {
             lastPhoneNumber = num
         }
     }
@@ -108,13 +110,41 @@ fun ActiveCallScreen(
         lastDurationText = timeText
     }
 
-    val activeCallsMap by CallStateManager.activeCalls.collectAsStateWithLifecycle()
     val holdingCall = activeCallsMap.values.find {
         it.id != callId && (it.isHolding || it.state == Call.STATE_HOLDING)
     }
 
+    val context = LocalContext.current
+    val appPrefs = remember { com.warhuman.alibi.telecom.AppPreferences.getInstance(context) }
+    val callScreenStyle by appPrefs.callScreenStyle.collectAsStateWithLifecycle()
+    val themeMode by appPrefs.themeMode.collectAsStateWithLifecycle()
+    val systemInDark = isSystemInDarkTheme()
+    val isDark = when (themeMode) {
+        1 -> false
+        2 -> true
+        else -> systemInDark
+    }
+
+    val backgroundBrush = when (callScreenStyle) {
+        1 -> { // Subtle
+            if (isDark) Brush.verticalGradient(colors = listOf(Color(0xFF121212), Color(0xFF1E1E1E)))
+            else SolidColor(MaterialTheme.colorScheme.background)
+        }
+        2 -> { // Transparent
+            if (isDark) SolidColor(Color.Black.copy(alpha = 0.5f))
+            else SolidColor(Color.White.copy(alpha = 0.5f))
+        }
+        else -> Brush.verticalGradient(
+            colors = listOf(
+                MaterialTheme.colorScheme.surface,
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
+            )
+        )
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
         floatingActionButton = {
             if (callState != Call.STATE_DISCONNECTED) {
                 CallActionButtons(
@@ -130,14 +160,7 @@ fun ActiveCallScreen(
             modifier = Modifier
                 .padding(innerPadding)
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.surface,
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-                        )
-                    )
-                )
+                .background(backgroundBrush)
         ) {
             Box(
                 modifier = Modifier
@@ -202,7 +225,6 @@ fun ActiveCallScreen(
 
                 Spacer(modifier = Modifier.height(32.dp))
 
-                val context = LocalContext.current
                 val telecomHelper = remember { if (!isInspectionMode) TelecomHelper(context) else null }
                 val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
 

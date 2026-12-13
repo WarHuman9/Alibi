@@ -38,10 +38,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.warhuman.alibi.MainActivity
 import com.warhuman.alibi.ui.MainViewModel
+import com.warhuman.alibi.telecom.AppPreferences
 import com.warhuman.alibi.telecom.CallMetadata
 import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.telecom.TelecomPrefs
+import com.warhuman.alibi.ui.components.AskEachTimeSimDialog
 import com.warhuman.alibi.util.CallLogHelper
 import com.warhuman.alibi.util.ContactResolver
 import androidx.compose.ui.tooling.preview.Preview
@@ -69,13 +71,15 @@ enum class PhoneSubTab { RECENTS, CONTACTS }
 @Composable
 fun DialerScreen(
     mainViewModel: MainViewModel = viewModel(),
-    onNavigateToContactProfile: (phoneNumber: String, contactName: String?) -> Unit = { _, _ -> }
+    onNavigateToContactProfile: (phoneNumber: String, contactName: String?) -> Unit = { _, _ -> },
+    onNavigateToSettings: () -> Unit = {}
 ) {
     val deeplinkNumber by mainViewModel.deeplinkNumber.collectAsStateWithLifecycle()
     DialerScreenContent(
         deeplinkNumber = deeplinkNumber,
         onConsumeDeeplink = { mainViewModel.consumeDeeplink() },
-        onNavigateToContactProfile = onNavigateToContactProfile
+        onNavigateToContactProfile = onNavigateToContactProfile,
+        onNavigateToSettings = onNavigateToSettings
     )
 }
 
@@ -83,7 +87,8 @@ fun DialerScreen(
 private fun DialerScreenContent(
     deeplinkNumber: String?,
     onConsumeDeeplink: () -> Unit,
-    onNavigateToContactProfile: (phoneNumber: String, contactName: String?) -> Unit
+    onNavigateToContactProfile: (phoneNumber: String, contactName: String?) -> Unit,
+    onNavigateToSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -104,13 +109,25 @@ private fun DialerScreenContent(
 
     var dialPadVisible by rememberSaveable { mutableStateOf(false) }
 
+    val appPrefs = remember { AppPreferences.getInstance(context) }
+    val preferredSimMode by appPrefs.preferredSimMode.collectAsStateWithLifecycle()
+    val deepLinkTarget by appPrefs.deepLinkTarget.collectAsStateWithLifecycle()
+    var isAskEachTimeActive by remember(preferredSimMode) { mutableStateOf(preferredSimMode == 0) }
+    var showAskEachTimeDialog by remember { mutableStateOf(false) }
+
     // Sync phoneNumber with deep-links
-    LaunchedEffect(deeplinkNumber) {
-        deeplinkNumber?.let {
-            textFieldValue = TextFieldValue(text = it, selection = TextRange(it.length))
-            dialPadVisible = true
-            onConsumeDeeplink()
-            selectedTab = PhoneSubTab.RECENTS
+    LaunchedEffect(deeplinkNumber, deepLinkTarget) {
+        deeplinkNumber?.let { number ->
+            if (deepLinkTarget == 0) { // DialPad
+                textFieldValue = TextFieldValue(text = number, selection = TextRange(number.length))
+                dialPadVisible = true
+                onConsumeDeeplink()
+                selectedTab = PhoneSubTab.RECENTS
+            } else if (deepLinkTarget == 2) { // SearchBar
+                searchQuery = number
+                onConsumeDeeplink()
+                selectedTab = PhoneSubTab.RECENTS
+            }
         }
     }
     
@@ -178,7 +195,8 @@ private fun DialerScreenContent(
 
         TabSelector(
             selectedTab = selectedTab,
-            onTabSelected = { selectedTab = it }
+            onTabSelected = { selectedTab = it },
+            onNavigateToSettings = onNavigateToSettings
         )
 
         SearchBar(
@@ -246,6 +264,33 @@ private fun DialerScreenContent(
             }
         }
 
+        val performRealCall: (android.telecom.PhoneAccountHandle?) -> Unit = { handle ->
+            scope.launch {
+                val callId = "REAL_${UUID.randomUUID()}"
+                CallStateManager.addCall(callId, CallMetadata(
+                    id = callId,
+                    number = phoneNumber,
+                    isRealCall = true,
+                    state = android.telecom.Call.STATE_CONNECTING
+                ))
+                
+                try {
+                    @SuppressLint("MissingPermission")
+                    telecomHelper?.placeRealCall(phoneNumber, handle, callId)
+                } catch (e: SecurityException) {
+                    Log.e("DialerScreen", "SecurityException: Phone permission revoked mid-dial", e)
+                    Toast.makeText(context, "Error: Permission revoked", Toast.LENGTH_SHORT).show()
+                    CallStateManager.removeCall(callId)
+                } catch (e: Exception) {
+                    Log.e("DialerScreen", "Failed to place real call", e)
+                    Toast.makeText(context, "Failed to place call: ${e.message}", Toast.LENGTH_SHORT).show()
+                    CallStateManager.removeCall(callId)
+                } finally {
+                    isAskEachTimeActive = (preferredSimMode == 0)
+                }
+            }
+        }
+
         AnimatedVisibility(
             visible = dialPadVisible && selectedTab == PhoneSubTab.RECENTS,
             enter = expandVertically() + fadeIn(),
@@ -290,10 +335,15 @@ private fun DialerScreenContent(
                         )
                     }
                 },
+                isAskEachTimeActive = isAskEachTimeActive,
                 onSimSelected = { 
                     selectedSim = it
+                    isAskEachTimeActive = false
                     telecomHelper?.setPreferredSimId(it.handle.id)
                     telecomPrefs?.setPersistedSimHandle(it.handle, it.label)
+                },
+                onAskEachTimeSelected = {
+                    isAskEachTimeActive = true
                 },
                 onCallClick = { 
                     if (isCallEnabled && !isBusy) {
@@ -302,34 +352,25 @@ private fun DialerScreenContent(
                             (context as? MainActivity)?.triggerRepair()
                         } else if (telecomHelper?.isAirplaneModeOn() == true) {
                             Toast.makeText(context, "Airplane mode is active. Disable it to place real calls.", Toast.LENGTH_SHORT).show()
+                        } else if (isAskEachTimeActive || selectedSim == null) {
+                            showAskEachTimeDialog = true
                         } else if (telecomHelper?.isRealCallCapable(selectedSim?.handle) == false) {
                             Toast.makeText(context, "No active SIM available for real calls.", Toast.LENGTH_SHORT).show()
                         } else {
-                            scope.launch {
-                                // Inject optimistic metadata for real call to enable UI tracking
-                                val callId = "REAL_${UUID.randomUUID()}"
-                                CallStateManager.addCall(callId, CallMetadata(
-                                    id = callId,
-                                    number = phoneNumber,
-                                    isRealCall = true,
-                                    state = android.telecom.Call.STATE_CONNECTING
-                                ))
-                                
-                                try {
-                                    @SuppressLint("MissingPermission")
-                                    telecomHelper?.placeRealCall(phoneNumber, selectedSim?.handle, callId)
-                                } catch (e: SecurityException) {
-                                    Log.e("DialerScreen", "SecurityException: Phone permission revoked mid-dial", e)
-                                    Toast.makeText(context, "Error: Permission revoked", Toast.LENGTH_SHORT).show()
-                                    CallStateManager.removeCall(callId)
-                                } catch (e: Exception) {
-                                    Log.e("DialerScreen", "Failed to place real call", e)
-                                    Toast.makeText(context, "Failed to place call: ${e.message}", Toast.LENGTH_SHORT).show()
-                                    CallStateManager.removeCall(callId)
-                                }
-                            }
+                            performRealCall(selectedSim?.handle)
                         }
                     }
+                }
+            )
+        }
+
+        if (showAskEachTimeDialog) {
+            AskEachTimeSimDialog(
+                simAccounts = simAccounts,
+                onDismissRequest = { showAskEachTimeDialog = false },
+                onSimSelected = { sim, _ ->
+                    showAskEachTimeDialog = false
+                    performRealCall(sim.handle)
                 }
             )
         }
@@ -355,15 +396,34 @@ private fun BusyBanner(message: String) {
 }
 
 @Composable
-private fun TabSelector(selectedTab: PhoneSubTab, onTabSelected: (PhoneSubTab) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+private fun TabSelector(
+    selectedTab: PhoneSubTab, 
+    onTabSelected: (PhoneSubTab) -> Unit,
+    onNavigateToSettings: () -> Unit
+) {
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
-        TabItem(icon = Icons.Rounded.Call, isSelected = selectedTab == PhoneSubTab.RECENTS, onClick = { onTabSelected(PhoneSubTab.RECENTS) })
-        Spacer(Modifier.width(48.dp))
-        TabItem(icon = Icons.Rounded.Person, isSelected = selectedTab == PhoneSubTab.CONTACTS, onClick = { onTabSelected(PhoneSubTab.CONTACTS) })
+        Row(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TabItem(icon = Icons.Rounded.Call, isSelected = selectedTab == PhoneSubTab.RECENTS, onClick = { onTabSelected(PhoneSubTab.RECENTS) })
+            Spacer(Modifier.width(48.dp))
+            TabItem(icon = Icons.Rounded.Person, isSelected = selectedTab == PhoneSubTab.CONTACTS, onClick = { onTabSelected(PhoneSubTab.CONTACTS) })
+        }
+
+        IconButton(
+            onClick = onNavigateToSettings,
+            modifier = Modifier.align(Alignment.CenterEnd)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = "Settings",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -491,10 +551,12 @@ fun DialPad(
     onValueChange: (TextFieldValue) -> Unit,
     selectedSim: TelecomHelper.SimAccount?,
     availableSims: List<TelecomHelper.SimAccount>,
+    isAskEachTimeActive: Boolean = false,
     isCallEnabled: Boolean,
     onDigitClick: (String) -> Unit,
     onBackspace: () -> Unit,
     onSimSelected: (TelecomHelper.SimAccount) -> Unit,
+    onAskEachTimeSelected: () -> Unit = {},
     onCallClick: () -> Unit
 ) {
     Surface(
@@ -521,8 +583,10 @@ fun DialPad(
             DialPadActions(
                 availableSims = availableSims,
                 selectedSim = selectedSim,
+                isAskEachTimeActive = isAskEachTimeActive,
                 isCallEnabled = isCallEnabled,
                 onSimSelected = onSimSelected,
+                onAskEachTimeSelected = onAskEachTimeSelected,
                 onCallClick = onCallClick
             )
         }
@@ -566,20 +630,29 @@ private fun NumberDisplay(
 }
 
 @Composable
-private fun DialPadActions(availableSims: List<TelecomHelper.SimAccount>, selectedSim: TelecomHelper.SimAccount?, isCallEnabled: Boolean, onSimSelected: (TelecomHelper.SimAccount) -> Unit, onCallClick: () -> Unit) {
+private fun DialPadActions(
+    availableSims: List<TelecomHelper.SimAccount>,
+    selectedSim: TelecomHelper.SimAccount?,
+    isAskEachTimeActive: Boolean,
+    isCallEnabled: Boolean,
+    onSimSelected: (TelecomHelper.SimAccount) -> Unit,
+    onAskEachTimeSelected: () -> Unit,
+    onCallClick: () -> Unit
+) {
     var showSimMenu by remember { mutableStateOf(false) }
 
     Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
             when {
                 availableSims.size > 1 -> {
-                    SimSelector(selectedSim = selectedSim, onClick = { showSimMenu = true })
+                    SimSelector(selectedSim = selectedSim, isAskEachTime = isAskEachTimeActive, onClick = { showSimMenu = true })
                     
                     SimSelectionMenu(
                         expanded = showSimMenu, 
                         sims = availableSims, 
                         onDismiss = { showSimMenu = false }, 
-                        onSimSelected = onSimSelected
+                        onSimSelected = onSimSelected,
+                        onAskEachTimeSelected = onAskEachTimeSelected
                     )
                 }
                 availableSims.isEmpty() -> {
@@ -629,22 +702,35 @@ private fun DialPadActions(availableSims: List<TelecomHelper.SimAccount>, select
 }
 
 @Composable
-private fun SimSelector(selectedSim: TelecomHelper.SimAccount?, onClick: () -> Unit) {
+private fun SimSelector(selectedSim: TelecomHelper.SimAccount?, isAskEachTime: Boolean, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.SimCard, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(text = selectedSim?.label?.take(8) ?: "SIM", style = MaterialTheme.typography.labelSmall)
+                Text(text = if (isAskEachTime) "Ask Each Time" else selectedSim?.label?.take(8) ?: "SIM", style = MaterialTheme.typography.labelSmall)
             }
-            selectedSim?.address?.let { Text(text = it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 7.sp), color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)) }
+            if (!isAskEachTime) {
+                selectedSim?.address?.let { Text(text = it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 7.sp), color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)) }
+            }
         }
     }
 }
 
 @Composable
-private fun SimSelectionMenu(expanded: Boolean, sims: List<TelecomHelper.SimAccount>, onDismiss: () -> Unit, onSimSelected: (TelecomHelper.SimAccount) -> Unit) {
+private fun SimSelectionMenu(
+    expanded: Boolean,
+    sims: List<TelecomHelper.SimAccount>,
+    onDismiss: () -> Unit,
+    onSimSelected: (TelecomHelper.SimAccount) -> Unit,
+    onAskEachTimeSelected: () -> Unit
+) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuItem(
+            text = { Text("Ask Each Time", fontWeight = FontWeight.Bold) },
+            onClick = { onAskEachTimeSelected(); onDismiss() }
+        )
+        HorizontalDivider()
         sims.forEach { sim ->
             DropdownMenuItem(
                 text = { Column { Text(sim.label); sim.address?.let { Text(it, style = MaterialTheme.typography.bodySmall) } } },

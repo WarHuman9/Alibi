@@ -38,9 +38,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.warhuman.alibi.MainActivity
+import com.warhuman.alibi.telecom.AppPreferences
 import com.warhuman.alibi.telecom.CallMetadata
 import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.TelecomHelper
+import com.warhuman.alibi.ui.components.AskEachTimeSimDialog
 import com.warhuman.alibi.ui.theme.AlibiTheme
 import com.warhuman.alibi.util.CallLogHelper
 import com.warhuman.alibi.util.ContactResolver
@@ -86,16 +88,16 @@ fun ContactProfileScreen(
     val contactCallHistory by (contactCallHistoryFlow ?: fallbackHistoryFlow)
         .collectAsStateWithLifecycle(initialValue = if (systemStatus.isCallLogGranted && !isInspectionMode) null else emptyList())
 
-    val isLoading = contactCallHistory == null
+    val appPrefs = remember { AppPreferences.getInstance(context) }
+    val preferredSimMode by appPrefs.preferredSimMode.collectAsStateWithLifecycle()
+    var showAskEachTimeDialog by remember { mutableStateOf(false) }
 
-    val onInitiateCall: (android.telecom.PhoneAccountHandle?) -> Unit = { handle ->
+    val performRealCall: (android.telecom.PhoneAccountHandle?) -> Unit = { handle ->
         if (!systemStatus.isPhonePermissionsGranted) {
             Toast.makeText(context, "Phone permission required", Toast.LENGTH_LONG).show()
             (context as? MainActivity)?.triggerRepair()
         } else if (telecomHelper?.isAirplaneModeOn() == true) {
             Toast.makeText(context, "Airplane mode is active. Disable it to place real calls.", Toast.LENGTH_SHORT).show()
-        } else if (telecomHelper?.isRealCallCapable(handle) == false) {
-            Toast.makeText(context, "Selected SIM is unavailable for real calls.", Toast.LENGTH_SHORT).show()
         } else if (!isBusy) {
             scope.launch {
                 val callId = "REAL_${UUID.randomUUID()}"
@@ -120,10 +122,32 @@ fun ContactProfileScreen(
         }
     }
 
+    val onInitiateCall: (android.telecom.PhoneAccountHandle?) -> Unit = { handle ->
+        if (preferredSimMode == 0 || handle == null) {
+            showAskEachTimeDialog = true
+        } else {
+            performRealCall(handle)
+        }
+    }
+
+    if (showAskEachTimeDialog) {
+        AskEachTimeSimDialog(
+            simAccounts = simAccounts,
+            onDismissRequest = { showAskEachTimeDialog = false },
+            onSimSelected = { sim, _ ->
+                showAskEachTimeDialog = false
+                performRealCall(sim.handle)
+            }
+        )
+    }
+
+    val isLoading = contactCallHistory == null
+
     ContactProfileContent(
         phoneNumber = phoneNumber,
         displayName = displayName,
         simAccounts = simAccounts,
+        isAskEachTime = preferredSimMode == 0,
         contactCallHistory = contactCallHistory,
         isLoading = isLoading,
         onBackClick = onBackClick,
@@ -136,6 +160,7 @@ fun ContactProfileContent(
     phoneNumber: String,
     displayName: String,
     simAccounts: List<TelecomHelper.SimAccount>,
+    isAskEachTime: Boolean = false,
     contactCallHistory: List<CallLogHelper.CallLogItem>?,
     isLoading: Boolean,
     onBackClick: () -> Unit,
@@ -220,6 +245,41 @@ fun ContactProfileContent(
             ) {
                 // 1. Call Action Block
                 when {
+                    simAccounts.isEmpty() -> {
+                        OutlinedButton(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CallEnd,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("No SIM Available", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                    isAskEachTime -> {
+                        FilledTonalButton(
+                            onClick = { onInitiateCall(null) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = "Call",
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Call", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                     simAccounts.size > 1 -> {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -274,24 +334,6 @@ fun ContactProfileContent(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(sim.label, style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                    else -> { // No SIM Available
-                        OutlinedButton(
-                            onClick = {},
-                            enabled = false,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                            shape = RoundedCornerShape(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CallEnd,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("No SIM Available", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
