@@ -1,10 +1,12 @@
 package com.warhuman.alibi.ui.screens
 
+import android.os.Build
 import android.telecom.Call
-import android.util.Log
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -16,18 +18,19 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.warhuman.alibi.telecom.CallStateManager
-import com.warhuman.alibi.telecom.SimulationPhase
 import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.ui.components.*
@@ -41,41 +44,67 @@ import kotlin.time.Duration.Companion.seconds
 fun ActiveCallScreen(
     callId: String
 ) {
-    val activeCallsMap by CallStateManager.activeCalls.collectAsStateWithLifecycle()
+    val isInspectionMode = LocalInspectionMode.current
+
+    val activeCallsMap by if (!isInspectionMode) {
+        CallStateManager.activeCalls.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf(kotlinx.collections.immutable.persistentMapOf()) }
+    }
     val callInfo = activeCallsMap[callId]
     
-    val isMuted by CallStateManager.isMuted.collectAsStateWithLifecycle()
-    val speakerOn by CallStateManager.isSpeakerOn.collectAsStateWithLifecycle()
-    
-    // Remember saveable properties for smooth transitions and configuration change safety
-    var lastPhoneNumber by rememberSaveable { mutableStateOf("") }
-    var lastDurationText by rememberSaveable { mutableStateOf("00:00") }
+    val isMuted by if (!isInspectionMode) {
+        CallStateManager.isMuted.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf(false) }
+    }
+    val speakerOn by if (!isInspectionMode) {
+        CallStateManager.isSpeakerOn.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf(false) }
+    }
+    val isCloaking = if (!isInspectionMode) CallStateManager.isCloaking else false
 
-    LaunchedEffect(callInfo?.number) {
-        val num = callInfo?.number
-        if (!num.isNullOrBlank()) {
-            lastPhoneNumber = num
+    val context = LocalContext.current
+
+    val appPrefs = remember { com.warhuman.alibi.telecom.AppPreferences.getInstance(context) }
+    val callScreenStyle by appPrefs.callScreenStyle.collectAsStateWithLifecycle()
+    val themeMode by appPrefs.themeMode.collectAsStateWithLifecycle()
+    val systemInDark = isSystemInDarkTheme()
+    val isDark = when (themeMode) {
+        1 -> false
+        2 -> true
+        else -> systemInDark
+    }
+
+    val telecomHelper = remember { if (!isInspectionMode) TelecomHelper(context) else null }
+    val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
+
+    val activeSimLabel by produceState<String?>(initialValue = null, key1 = callInfo?.simHandle) {
+        val handle = callInfo?.simHandle
+        value = withContext(Dispatchers.IO) {
+            if (handle != null && telecomHelper != null) {
+                telecomHelper.resolveSimLabel(handle) ?: telecomPrefs?.getPersistedSimLabel()
+            } else {
+                telecomPrefs?.getPersistedSimLabel()
+            }
         }
     }
 
-    val callState = callInfo?.state ?: Call.STATE_DISCONNECTED
-    val simulationPhase = callInfo?.phase ?: SimulationPhase.IDLE
-    val isHolding = callInfo?.isHolding ?: false
-    val displayPhoneNumber = callInfo?.number?.takeIf { it.isNotBlank() } ?: lastPhoneNumber
-    val answerTime = callInfo?.answerTime ?: 0L
-
-    LaunchedEffect(callState, simulationPhase) {
-        Log.d("Alibi_UI", "Screen received state change: callId=$callId, callState=$callState, phase=$simulationPhase, isHolding=$isHolding")
+    val holdingCalls = activeCallsMap.values.filter {
+        it.id != callId && (it.isHolding || it.state == Call.STATE_HOLDING)
     }
 
-    val isInspectionMode = androidx.compose.ui.platform.LocalInspectionMode.current
-    var durationSeconds by remember { mutableLongStateOf(0L) }
-    
-    val isExpanded = if (!isInspectionMode) {
-        val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
-        windowAdaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
-    } else false
+    val incomingCalls = activeCallsMap.values.filter {
+        it.id != callId && it.state == Call.STATE_RINGING
+    }
 
+    val callState = callInfo?.state ?: Call.STATE_DISCONNECTED
+    val isHolding = callInfo?.isHolding ?: false
+    val displayPhoneNumber = callInfo?.number ?: ""
+    val answerTime = callInfo?.answerTime ?: 0L
+
+    var durationSeconds by remember { mutableLongStateOf(0L) }
     LaunchedEffect(callState, answerTime) {
         if (callState == Call.STATE_ACTIVE || callState == Call.STATE_HOLDING) {
             if (answerTime > 0) {
@@ -90,7 +119,6 @@ fun ActiveCallScreen(
         }
     }
 
-    val isCloaking = CallStateManager.isCloaking
     val statusText = when (callState) {
         Call.STATE_RINGING -> "Incoming call..."
         Call.STATE_DIALING, Call.STATE_CONNECTING -> "Calling..."
@@ -100,8 +128,108 @@ fun ActiveCallScreen(
         else -> "Connecting..."
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
+    val isExpanded = if (!isInspectionMode) {
+        val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
+        windowAdaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
+    } else false
 
+    ActiveCallContent(
+        statusText = statusText,
+        displayName = callInfo?.name ?: "",
+        phoneNumber = displayPhoneNumber,
+        callState = callState,
+        isHolding = isHolding,
+        holdingCalls = holdingCalls,
+        incomingCalls = incomingCalls,
+        isMuted = isMuted,
+        speakerOn = speakerOn,
+        isCloaking = isCloaking,
+        callScreenStyle = callScreenStyle,
+        isDarkTheme = isDark,
+        durationSeconds = durationSeconds,
+        activeSimLabel = activeSimLabel,
+        isExpanded = isExpanded,
+        onAnswer = { CallStateManager.answer(callId) },
+        onHangup = { CallStateManager.disconnect(callId) },
+        onSwap = {
+            val primaryHolding = holdingCalls.firstOrNull()
+            if (primaryHolding != null) {
+                CallStateManager.hold(callId)
+                CallStateManager.resume(primaryHolding.id)
+            }
+        },
+        onSwapWithCall = { targetHoldingId ->
+            CallStateManager.hold(callId)
+            CallStateManager.resume(targetHoldingId)
+        },
+        onToggleHold = {
+            if (isHolding) {
+                CallStateManager.resume(callId)
+            } else {
+                CallStateManager.hold(callId)
+            }
+        },
+        onToggleMute = { CallStateManager.toggleMute() },
+        onToggleSpeaker = { CallStateManager.toggleSpeaker() },
+        onAnswerIncoming = { incomingId ->
+            if (callState == Call.STATE_ACTIVE) {
+                CallStateManager.hold(callId)
+            }
+            CallStateManager.answer(incomingId)
+        },
+        onRejectIncoming = { incomingId ->
+            CallStateManager.disconnect(incomingId)
+        }
+    )
+}
+
+@Composable
+fun ActiveCallContent(
+    statusText: String,
+    displayName: String,
+    phoneNumber: String,
+    callState: Int = Call.STATE_DISCONNECTED,
+    isHolding: Boolean = false,
+    holdingCalls: List<com.warhuman.alibi.telecom.CallMetadata> = emptyList(),
+    incomingCalls: List<com.warhuman.alibi.telecom.CallMetadata> = emptyList(),
+    isMuted: Boolean = false,
+    speakerOn: Boolean = false,
+    isCloaking: Boolean = false,
+    callScreenStyle: Int = 0,
+    isDarkTheme: Boolean = true,
+    durationSeconds: Long = 0,
+    activeSimLabel: String? = null,
+    isExpanded: Boolean = false,
+    onAnswer: () -> Unit = {},
+    onHangup: () -> Unit = {},
+    onSwap: () -> Unit = {},
+    onSwapWithCall: (String) -> Unit = {},
+    onToggleHold: () -> Unit = {},
+    onToggleMute: () -> Unit = {},
+    onToggleSpeaker: () -> Unit = {},
+    onAnswerIncoming: (callId: String) -> Unit = {},
+    onRejectIncoming: (callId: String) -> Unit = {}
+) {
+    var lastPhoneNumber by rememberSaveable { mutableStateOf("") }
+    var lastDisplayName by rememberSaveable { mutableStateOf("") }
+    var lastDurationText by rememberSaveable { mutableStateOf("00:00") }
+
+    val displayPhoneNumber = phoneNumber.takeIf { it.isNotBlank() } ?: lastPhoneNumber
+    val displayCallerName = displayName.takeIf { it.isNotBlank() } ?: lastDisplayName
+
+    LaunchedEffect(phoneNumber) {
+        if (phoneNumber.isNotBlank()) {
+            lastPhoneNumber = phoneNumber
+        }
+    }
+
+    LaunchedEffect(displayName) {
+        if (displayName.isNotBlank()) {
+            lastDisplayName = displayName
+        }
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val configuration = LocalConfiguration.current
     val locale = configuration.locales[0]
     val timeText = String.format(locale, "%02d:%02d", durationSeconds / 60, durationSeconds % 60)
@@ -110,36 +238,45 @@ fun ActiveCallScreen(
         lastDurationText = timeText
     }
 
-    val holdingCall = activeCallsMap.values.find {
-        it.id != callId && (it.isHolding || it.state == Call.STATE_HOLDING)
-    }
-
-    val context = LocalContext.current
-    val appPrefs = remember { com.warhuman.alibi.telecom.AppPreferences.getInstance(context) }
-    val callScreenStyle by appPrefs.callScreenStyle.collectAsStateWithLifecycle()
-    val themeMode by appPrefs.themeMode.collectAsStateWithLifecycle()
-    val systemInDark = isSystemInDarkTheme()
-    val isDark = when (themeMode) {
-        1 -> false
-        2 -> true
-        else -> systemInDark
-    }
-
     val backgroundBrush = when (callScreenStyle) {
         1 -> { // Subtle
-            if (isDark) Brush.verticalGradient(colors = listOf(Color(0xFF121212), Color(0xFF1E1E1E)))
+            if (isDarkTheme) Brush.verticalGradient(colors = listOf(Color(0xFF121212), Color(0xFF1E1E1E)))
             else SolidColor(MaterialTheme.colorScheme.background)
         }
-        2 -> { // Transparent
-            if (isDark) SolidColor(Color.Black.copy(alpha = 0.5f))
-            else SolidColor(Color.White.copy(alpha = 0.5f))
+        2 -> { // Transparent (Frosted Glass / Foggy backdrop)
+            if (isDarkTheme) {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF2A3042).copy(alpha = 0.60f),
+                        Color(0xFF121620).copy(alpha = 0.75f)
+                    )
+                )
+            } else {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.70f),
+                        Color(0xFFE2E8F0).copy(alpha = 0.80f)
+                    )
+                )
+            }
         }
-        else -> Brush.verticalGradient(
-            colors = listOf(
-                MaterialTheme.colorScheme.surface,
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-            )
-        )
+        else -> { // 0 = Angled Gradient (Bottom-Left to Top-Right)
+            if (isDarkTheme) {
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF06101E), // Deep Midnight Navy
+                        Color(0xFF3A86FF)  // Soft Sky Blue
+                    )
+                )
+            } else {
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFD8B4FE), // Soft Royal Purple
+                        Color(0xFFA5F3FC)  // Light Sky Cyan
+                    )
+                )
+            }
+        }
     }
 
     Scaffold(
@@ -149,153 +286,279 @@ fun ActiveCallScreen(
             if (callState != Call.STATE_DISCONNECTED) {
                 CallActionButtons(
                     callState = callState,
-                    onAnswer = { CallStateManager.answer(callId) },
-                    onHangup = { CallStateManager.disconnect(callId) }
+                    onAnswer = onAnswer,
+                    onHangup = onHangup
                 )
             }
         },
         floatingActionButtonPosition = FabPosition.Center
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .padding(innerPadding)
-                .fillMaxSize()
-                .background(backgroundBrush)
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // LAYER 1: Edge-to-Edge Background (Frosted/Blurred ONLY for background in Transparent style)
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                if (holdingCall != null) {
-                    MultiCallSwapBanner(
-                        holdingCallName = holdingCall.name,
-                        holdingCallNumber = holdingCall.number,
-                        onSwap = {
-                            Log.d("Alibi_UI", "MultiCallSwapBanner: Swapping active call $callId with holding call ${holdingCall.id}")
-                            CallStateManager.hold(callId)
-                            CallStateManager.resume(holdingCall.id)
-                        }
+                    .fillMaxSize()
+                    .then(
+                        if (callScreenStyle == 2 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Modifier.blur(36.dp)
+                        } else Modifier
                     )
-                } else {
-                    HoldBadge(
-                        isHolding = isHolding,
-                        onToggleHold = {
-                            if (isHolding) {
-                                Log.d("Alibi_UI", "HoldBadge: Resuming call $callId")
-                                CallStateManager.resume(callId)
-                            } else {
-                                Log.d("Alibi_UI", "HoldBadge: Holding call $callId")
-                                CallStateManager.hold(callId)
-                            }
-                        }
-                    )
-                }
-            }
+                    .background(backgroundBrush)
+            )
 
-            val contentScale = if (isExpanded) 1.2f else 1f
-            Column(
+            // LAYER 2: Foreground UI Content (CRISP, UNBLURRED)
+            Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .scale(contentScale),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+                    .padding(innerPadding)
+                    .fillMaxSize()
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (callState == Call.STATE_RINGING || callState == Call.STATE_DIALING || (callState == Call.STATE_ACTIVE && isCloaking)) {
-                        PulsingAvatar(infiniteTransition, isExpanded)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                        .verticalScroll(rememberScrollState())
+                        .align(Alignment.TopCenter),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (incomingCalls.isNotEmpty()) {
+                        incomingCalls.forEach { incoming ->
+                            IncomingCallBanner(
+                                callerName = incoming.name,
+                                callerNumber = incoming.number,
+                                onAnswer = { onAnswerIncoming(incoming.id) },
+                                onReject = { onRejectIncoming(incoming.id) }
+                            )
+                        }
                     }
-                    Surface(
-                        modifier = Modifier.size(if (isExpanded) 150.dp else 100.dp),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        tonalElevation = 8.dp
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Call,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .padding(if (isExpanded) 36.dp else 24.dp)
-                                .fillMaxSize(),
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    if (holdingCalls.isNotEmpty()) {
+                        holdingCalls.forEach { holding ->
+                            MultiCallSwapBanner(
+                                holdingCallName = holding.name,
+                                holdingCallNumber = holding.number,
+                                onSwap = { onSwapWithCall(holding.id) }
+                            )
+                        }
+                    }
+                    if (incomingCalls.isEmpty() && holdingCalls.isEmpty() && (callState == Call.STATE_ACTIVE || callState == Call.STATE_HOLDING)) {
+                        HoldBadge(
+                            isHolding = isHolding,
+                            onToggleHold = onToggleHold
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(32.dp))
-
-                val telecomHelper = remember { if (!isInspectionMode) TelecomHelper(context) else null }
-                val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
-
-                val activeSimLabel by produceState<String?>(initialValue = null, key1 = callInfo?.simHandle) {
-                    val handle = callInfo?.simHandle
-                    value = withContext(Dispatchers.IO) {
-                        if (handle != null && telecomHelper != null) {
-                            telecomHelper.resolveSimLabel(handle) ?: telecomPrefs?.getPersistedSimLabel()
-                        } else {
-                            telecomPrefs?.getPersistedSimLabel()
+                val contentScale = if (isExpanded) 1.2f else 1f
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .scale(contentScale),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (callState == Call.STATE_RINGING || callState == Call.STATE_DIALING || (callState == Call.STATE_ACTIVE && isCloaking)) {
+                            PulsingAvatar(infiniteTransition, isExpanded)
+                        }
+                        Surface(
+                            modifier = Modifier.size(if (isExpanded) 150.dp else 100.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            tonalElevation = 8.dp
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .padding(if (isExpanded) 36.dp else 24.dp)
+                                    .fillMaxSize(),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
                         }
                     }
-                }
 
-                CallHeader(
-                    statusText = statusText,
-                    displayName = callInfo?.name ?: "",
-                    phoneNumber = displayPhoneNumber,
-                    simLabel = activeSimLabel
-                )
+                    Spacer(modifier = Modifier.height(32.dp))
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                CallTimer(
-                    visible = callState == Call.STATE_ACTIVE && !isCloaking,
-                    timeText = timeText
-                )
-
-                CallControls(
-                    visible = callState != Call.STATE_DISCONNECTED,
-                    isMuted = isMuted,
-                    speakerOn = speakerOn,
-                    isCloaking = isCloaking,
-                    onToggleMute = { CallStateManager.toggleMute() },
-                    onToggleSpeaker = { CallStateManager.toggleSpeaker() }
-                )
-
-                if (callState == Call.STATE_DISCONNECTED) {
-                    Text(
-                        text = lastDurationText,
-                        style = MaterialTheme.typography.displaySmall.copy(
-                            fontWeight = FontWeight.Light
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    CallHeader(
+                        statusText = statusText,
+                        displayName = displayCallerName,
+                        phoneNumber = displayPhoneNumber,
+                        simLabel = activeSimLabel
                     )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    CallTimer(
+                        visible = callState == Call.STATE_ACTIVE && !isCloaking,
+                        timeText = timeText
+                    )
+
+                    CallControls(
+                        visible = callState != Call.STATE_DISCONNECTED,
+                        isMuted = isMuted,
+                        speakerOn = speakerOn,
+                        isCloaking = isCloaking,
+                        onToggleMute = onToggleMute,
+                        onToggleSpeaker = onToggleSpeaker
+                    )
+
+                    if (callState == Call.STATE_DISCONNECTED) {
+                        Text(
+                            text = lastDurationText,
+                            style = MaterialTheme.typography.displaySmall.copy(
+                                fontWeight = FontWeight.Light
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-@Preview(showBackground = true)
+@Preview(name = "Single Call Active", showBackground = true)
 @Composable
-fun ActiveCallScreenPreview() {
+fun ActiveCallScreenSingleCallPreview() {
     AlibiTheme {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface)
-        ) {
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                CallHeader(
-                    statusText = "Active call",
-                    displayName = "Jane Doe",
-                    phoneNumber = "+1 555-019-9100",
-                    simLabel = "SIM 1"
+        ActiveCallContent(
+            statusText = "Active call",
+            displayName = "Jane Doe",
+            phoneNumber = "+1 555-019-9100",
+            callState = Call.STATE_ACTIVE,
+            durationSeconds = 165L,
+            activeSimLabel = "SIM 1"
+        )
+    }
+}
+
+@Preview(name = "Angled Gradient Style (Light Mode)", showBackground = true)
+@Composable
+fun ActiveCallScreenGradientLightPreview() {
+    AlibiTheme(themeMode = 1) {
+        ActiveCallContent(
+            statusText = "Active call",
+            displayName = "Jane Doe",
+            phoneNumber = "+1 555-019-9100",
+            callState = Call.STATE_ACTIVE,
+            callScreenStyle = 0,
+            isDarkTheme = false,
+            durationSeconds = 125L,
+            activeSimLabel = "SIM 1"
+        )
+    }
+}
+
+@Preview(name = "Angled Gradient Style (Dark Mode)", showBackground = true)
+@Composable
+fun ActiveCallScreenGradientDarkPreview() {
+    AlibiTheme(themeMode = 2) {
+        ActiveCallContent(
+            statusText = "Active call",
+            displayName = "Jane Doe",
+            phoneNumber = "+1 555-019-9100",
+            callState = Call.STATE_ACTIVE,
+            callScreenStyle = 0,
+            isDarkTheme = true,
+            durationSeconds = 125L,
+            activeSimLabel = "SIM 1"
+        )
+    }
+}
+
+@Preview(name = "Ongoing Call with Unanswered Incoming Call", showBackground = true)
+@Composable
+fun ActiveCallScreenIncomingCallArrivedPreview() {
+    AlibiTheme {
+        ActiveCallContent(
+            statusText = "Active call",
+            displayName = "Jane Doe",
+            phoneNumber = "+1 555-019-9100",
+            callState = Call.STATE_ACTIVE,
+            incomingCalls = listOf(
+                com.warhuman.alibi.telecom.CallMetadata(id = "call2", name = "Bob Smith", number = "+1 555-019-9200", state = Call.STATE_RINGING)
+            ),
+            durationSeconds = 210L,
+            activeSimLabel = "SIM 1"
+        )
+    }
+}
+
+@Preview(name = "Multi-Call Scenario (Answered Arrived Call)", showBackground = true)
+@Composable
+fun ActiveCallScreenMultiCallAnsweredPreview() {
+    AlibiTheme {
+        ActiveCallContent(
+            statusText = "Active call",
+            displayName = "Bob Smith",
+            phoneNumber = "+1 555-019-9200",
+            callState = Call.STATE_ACTIVE,
+            holdingCalls = listOf(
+                com.warhuman.alibi.telecom.CallMetadata(id = "call1", name = "Jane Doe", number = "+1 555-019-9100", state = Call.STATE_HOLDING, isHolding = true)
+            ),
+            durationSeconds = 45L,
+            activeSimLabel = "SIM 2"
+        )
+    }
+}
+
+@Preview(name = "3+ Multiple Incoming Calls Stacked", showBackground = true)
+@Composable
+fun ActiveCallScreenMultiIncomingCallsPreview() {
+    AlibiTheme {
+        ActiveCallContent(
+            statusText = "Active call",
+            displayName = "Jane Doe",
+            phoneNumber = "+1 555-019-9100",
+            callState = Call.STATE_ACTIVE,
+            incomingCalls = listOf(
+                com.warhuman.alibi.telecom.CallMetadata(id = "call2", name = "Alice Johnson", number = "+1 555-019-9300", state = Call.STATE_RINGING),
+                com.warhuman.alibi.telecom.CallMetadata(id = "call3", name = "Bob Smith", number = "+1 555-019-9200", state = Call.STATE_RINGING),
+                com.warhuman.alibi.telecom.CallMetadata(id = "call4", name = "Charlie Brown", number = "+1 555-019-9400", state = Call.STATE_RINGING)
+            ),
+            durationSeconds = 120L,
+            activeSimLabel = "SIM 1"
+        )
+    }
+}
+
+@Preview(name = "Long Caller Name & Number Preview", showBackground = true)
+@Composable
+fun ActiveCallScreenLongCallerNamePreview() {
+    AlibiTheme {
+        ActiveCallContent(
+            statusText = "Incoming call...",
+            displayName = "Dr. Alexander Montgomery-Wellington III (Global Enterprise Corp)",
+            phoneNumber = "+1 (800) 555-0199-8877-6655-4433-2211",
+            callState = Call.STATE_RINGING,
+            incomingCalls = listOf(
+                com.warhuman.alibi.telecom.CallMetadata(
+                    id = "call5",
+                    name = "Professor Bartholomew Flapjack-McTavish Senior Executive Vice President",
+                    number = "+1 (888) 555-9999-8888-7777-6666",
+                    state = Call.STATE_RINGING
                 )
-            }
-        }
+            ),
+            durationSeconds = 0L,
+            activeSimLabel = "SIM 1"
+        )
+    }
+}
+
+@Preview(name = "Incoming Call Number Only (Blank Name)", showBackground = true)
+@Composable
+fun ActiveCallScreenPhoneNumberOnlyPreview() {
+    AlibiTheme {
+        ActiveCallContent(
+            statusText = "Incoming call...",
+            displayName = "",
+            phoneNumber = "+1 800-555-0199",
+            callState = Call.STATE_RINGING,
+            incomingCalls = listOf(
+                com.warhuman.alibi.telecom.CallMetadata(id = "call6", name = "", number = "+1 888-555-7777", state = Call.STATE_RINGING)
+            ),
+            durationSeconds = 0L,
+            activeSimLabel = "SIM 2"
+        )
     }
 }

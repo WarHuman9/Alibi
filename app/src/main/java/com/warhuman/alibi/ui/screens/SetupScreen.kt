@@ -2,6 +2,7 @@ package com.warhuman.alibi.ui.screens
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
 import android.os.Build
 import android.provider.CallLog
 import android.text.format.DateFormat
@@ -413,7 +414,20 @@ fun SetupScreen(
 
                 IntegrationStatusBanner(status = systemStatus, onNavigateToSettings = onNavigateToSettings)
 
-                if (isBusy && busyMessage != null) BusyBanner(busyMessage!!)
+                val currentCallId by CallStateManager.currentCallId.collectAsStateWithLifecycle()
+
+                if (isBusy && busyMessage != null) {
+                    BusyBanner(
+                        message = busyMessage!!,
+                        onClick = {
+                            val launchIntent = Intent(context, com.warhuman.alibi.ui.InCallActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                currentCallId?.let { putExtra(com.warhuman.alibi.telecom.TelecomConstants.EXTRA_CALL_ID, it) }
+                            }
+                            context.startActivity(launchIntent)
+                        }
+                    )
+                }
 
                 if (!isExpanded) {
                     formContent()

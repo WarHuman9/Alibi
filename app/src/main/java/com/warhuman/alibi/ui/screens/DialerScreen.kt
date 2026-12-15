@@ -1,6 +1,7 @@
 package com.warhuman.alibi.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.util.Log
 import android.widget.Toast
 import android.provider.CallLog
@@ -44,6 +45,9 @@ import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.ui.components.AskEachTimeSimDialog
+import com.warhuman.alibi.ui.components.BusyBanner
+import com.warhuman.alibi.ui.InCallActivity
+import com.warhuman.alibi.telecom.TelecomConstants
 import com.warhuman.alibi.util.CallLogHelper
 import com.warhuman.alibi.util.ContactResolver
 import androidx.compose.ui.tooling.preview.Preview
@@ -187,10 +191,21 @@ private fun DialerScreenContent(
         }
     }
 
+    val currentCallId by CallStateManager.currentCallId.collectAsStateWithLifecycle()
+
     // --- Layout ---
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (isBusy && busyMessage != null) {
-            BusyBanner(message = busyMessage!!)
+            BusyBanner(
+                message = busyMessage!!,
+                onClick = {
+                    val launchIntent = Intent(context, InCallActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        currentCallId?.let { putExtra(TelecomConstants.EXTRA_CALL_ID, it) }
+                    }
+                    context.startActivity(launchIntent)
+                }
+            )
         }
 
         TabSelector(
@@ -379,21 +394,7 @@ private fun DialerScreenContent(
 
 // --- Sub-Components ---
 
-@Composable
-private fun BusyBanner(message: String) {
-    Surface(
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(8.dp),
-            textAlign = TextAlign.Center
-        )
-    }
-}
+
 
 @Composable
 private fun TabSelector(
@@ -401,6 +402,8 @@ private fun TabSelector(
     onTabSelected: (PhoneSubTab) -> Unit,
     onNavigateToSettings: () -> Unit
 ) {
+    val systemStatus = MainActivity.LocalSystemStatus.current
+
     Box(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
@@ -418,11 +421,22 @@ private fun TabSelector(
             onClick = onNavigateToSettings,
             modifier = Modifier.align(Alignment.CenterEnd)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = "Settings",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Box {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "Settings",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!systemStatus.isFullyIntegrated) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFE53935))
+                            .align(Alignment.TopEnd)
+                    )
+                }
+            }
         }
     }
 }

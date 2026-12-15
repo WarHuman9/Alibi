@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.warhuman.alibi.ui.theme.AlibiTheme
@@ -138,13 +139,15 @@ fun CallStyleInfoSubtext() {
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.Top
     ) {
         Icon(
             imageVector = Icons.Rounded.Info,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .size(14.dp)
         )
         Spacer(modifier = Modifier.width(4.dp))
         Text(
@@ -168,7 +171,7 @@ fun CallStyleSelectionRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         val styles = listOf(
-            "Gradient" to 0,
+            "Angled Gradient" to 0,
             "Subtle" to 1,
             "Transparent" to 2
         )
@@ -205,16 +208,40 @@ fun CallStylePreviewCard(
             if (isDark) Brush.verticalGradient(colors = listOf(Color(0xFF121212), Color(0xFF1E1E1E)))
             else SolidColor(MaterialTheme.colorScheme.surface)
         }
-        2 -> { // Transparent
-            if (isDark) SolidColor(Color.Black.copy(alpha = 0.5f))
-            else SolidColor(Color.White.copy(alpha = 0.6f))
+        2 -> { // Transparent (Frosted Glass)
+            if (isDark) {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF2A3042).copy(alpha = 0.60f),
+                        Color(0xFF121620).copy(alpha = 0.75f)
+                    )
+                )
+            } else {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.70f),
+                        Color(0xFFE2E8F0).copy(alpha = 0.80f)
+                    )
+                )
+            }
         }
-        else -> Brush.verticalGradient(
-            colors = listOf(
-                MaterialTheme.colorScheme.surface,
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-            )
-        )
+        else -> { // 0 = Angled Gradient (Bottom-Left to Top-Right)
+            if (isDark) {
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF06101E),
+                        Color(0xFF3A86FF)
+                    )
+                )
+            } else {
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFD8B4FE),
+                        Color(0xFFA5F3FC)
+                    )
+                )
+            }
+        }
     }
 
     Column(
@@ -284,6 +311,7 @@ fun CallStylePreviewCard(
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
+            textAlign = TextAlign.Center,
             text = title,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,

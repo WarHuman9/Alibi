@@ -8,6 +8,9 @@ import android.provider.CallLog
 import android.telecom.TelecomManager
 import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.keyframes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
+import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -53,6 +57,131 @@ fun SetupHeader() {
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(bottom = 8.dp)
     )
+}
+
+private enum class RepairButtonState { IDLE, REPAIRING, SUCCESS, FAILURE }
+
+@Composable
+private fun AnimatedRepairButton(
+    status: SystemStatus,
+    onRepair: () -> Unit
+) {
+    var previousIsRepairing by remember { mutableStateOf(status.isRepairing) }
+    var buttonState by remember { mutableStateOf(RepairButtonState.IDLE) }
+    var isVisible by remember { mutableStateOf(true) }
+
+    val shakeOffset = remember { Animatable(0f) }
+
+    LaunchedEffect(status.isRepairing, status.isFullyIntegrated) {
+        if (!status.isFullyIntegrated && !status.isRepairing) {
+            isVisible = true
+        }
+        val wasRepairing = previousIsRepairing
+        previousIsRepairing = status.isRepairing
+        if (status.isRepairing) {
+            buttonState = RepairButtonState.REPAIRING
+        } else if (wasRepairing) {
+            try {
+                if (status.isFullyIntegrated) {
+                    buttonState = RepairButtonState.SUCCESS
+                    delay(3000L)
+                    isVisible = false
+                } else {
+                    buttonState = RepairButtonState.FAILURE
+                    shakeOffset.animateTo(
+                        targetValue = 0f,
+                        animationSpec = keyframes {
+                            durationMillis = 400
+                            0f at 0
+                            (-12f) at 50
+                            12f at 100
+                            (-8f) at 150
+                            8f at 200
+                            (-4f) at 250
+                            4f at 300
+                            0f at 400
+                        }
+                    )
+                    delay(2000L)
+                }
+            } finally {
+                buttonState = RepairButtonState.IDLE
+            }
+        }
+    }
+
+    val buttonColor by animateColorAsState(
+        targetValue = when (buttonState) {
+            RepairButtonState.SUCCESS -> Color(0xFF4CAF50)
+            RepairButtonState.FAILURE -> Color(0xFFE53935)
+            else -> MaterialTheme.colorScheme.primary
+        },
+        label = "buttonColor"
+    )
+
+    AnimatedVisibility(visible = isVisible && !status.isFullyIntegrated) {
+        Button(
+            onClick = {
+                if (buttonState == RepairButtonState.IDLE || buttonState == RepairButtonState.FAILURE) {
+                    onRepair()
+                }
+            },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = buttonColor,
+                contentColor = Color.White
+            ),
+            shape = RoundedCornerShape(20.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            modifier = Modifier.offset(x = shakeOffset.value.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                when (buttonState) {
+                    RepairButtonState.REPAIRING -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Repairing...", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                    }
+                    RepairButtonState.SUCCESS -> {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Success",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Repaired", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                    }
+                    RepairButtonState.FAILURE -> {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Failed",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Failed", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                    }
+                    RepairButtonState.IDLE -> {
+                        Icon(
+                            imageVector = Icons.Rounded.Build,
+                            contentDescription = "Repair",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Repair", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -91,27 +220,25 @@ fun SystemStatusDashboard(status: SystemStatus, onRepair: () -> Unit) {
 
                     if (!status.isFullyIntegrated) {
                         Spacer(Modifier.height(12.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (status.isRepairing) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(12.dp))
-                                Text(
-                                    "Verifying registry... Please stay in-app.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 Icon(Icons.Rounded.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     if (!status.isRegistryWarmedUp) "Registration pending... Do not close app." else "Integration incomplete — Repair permissions", 
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.weight(1f)
+                                    color = MaterialTheme.colorScheme.error
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                TextButton(onClick = onRepair) { Text("Repair") }
                             }
+                            Spacer(Modifier.width(8.dp))
+                            AnimatedRepairButton(status = status, onRepair = onRepair)
                         }
                     }
                 }
@@ -176,13 +303,16 @@ fun StatusRow(label: String, isOk: Boolean) {
 }
 
 @Composable
-fun BusyBanner(message: String) {
+fun BusyBanner(message: String, onClick: () -> Unit = {}) {
     Card(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer, 
             contentColor = MaterialTheme.colorScheme.onErrorContainer
         ), 
-        modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth()
+        modifier = Modifier
+            .padding(vertical = 8.dp)
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.History, contentDescription = null, Modifier.size(20.dp))
