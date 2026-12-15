@@ -184,6 +184,39 @@ class TelecomHelper(private val context: Context) {
         prefs.edit { putString("preferred_sim_id", id) }
     }
 
+    /**
+     * Resolves the device's system default SIM for placing phone calls.
+     * 1. Checks TelecomManager.getDefaultOutgoingPhoneAccount(SCHEME_TEL).
+     * 2. If null, falls back to single call-capable SIM card if exactly 1 SIM is inserted.
+     * 3. Otherwise returns null (dual SIM with no system default or 0 SIMs).
+     */
+    @SuppressLint("MissingPermission")
+    fun getDefaultCallingSimId(): String? {
+        if (telecomManager == null) return null
+        return try {
+            val defaultAccountHandle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                telecomManager.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL)
+            } else null
+
+            val simAccounts = getCallCapableSimsSync()
+
+            if (defaultAccountHandle != null) {
+                val matched = simAccounts.find { it.handle == defaultAccountHandle || it.handle.id == defaultAccountHandle.id }
+                if (matched != null) {
+                    return matched.handle.id
+                }
+            }
+
+            if (simAccounts.size == 1) {
+                return simAccounts.first().handle.id
+            }
+
+            null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     data class NetworkSnapshot(
         val isHdCapable: Boolean,
         val isWifiCallingActive: Boolean

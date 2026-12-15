@@ -60,13 +60,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (telecomPrefs.getPersistedSimHandle() == null) {
             try {
                 val simAccounts = telecomHelper.getCallCapableSims()
-                val preferredId = telecomHelper.getPreferredSimId()
-                val defaultSim = if (preferredId != null) {
-                    simAccounts.find { it.handle.id == preferredId } ?: simAccounts.firstOrNull()
-                } else simAccounts.firstOrNull()
+                val detectedDefaultId = telecomHelper.getDefaultCallingSimId()
 
-                if (defaultSim != null) {
-                    telecomPrefs.setPersistedSimHandle(defaultSim.handle, defaultSim.label)
+                if (detectedDefaultId != null) {
+                    val matchedSim = simAccounts.find { it.handle.id == detectedDefaultId }
+                    if (matchedSim != null) {
+                        telecomPrefs.setPersistedSimHandle(matchedSim.handle, matchedSim.label)
+                    }
+                }
+                if (telecomPrefs.getPersistedSimHandle() == null && simAccounts.isNotEmpty()) {
+                    val fallbackSim = simAccounts.first()
+                    telecomPrefs.setPersistedSimHandle(fallbackSim.handle, fallbackSim.label)
                 }
             } catch (_: Exception) {
                 // Ignore if permissions missing
