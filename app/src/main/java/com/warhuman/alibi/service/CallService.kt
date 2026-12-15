@@ -35,6 +35,7 @@ class CallService : InCallService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        audioRouteManager.clearPendingTransitions()
         CallStateManager.clearAudioHandlers(priority = true)
         audioPolicyManager.cleanup()
         backgroundThread.quitSafely()
@@ -76,10 +77,19 @@ class CallService : InCallService() {
             priority = true
         )
 
-        // Single Hook for audio path and notification updates (if needed)
-        CallStateManager.onCallStateChangedHook = { _, state ->
-            if (state == Call.STATE_ACTIVE && !isSimulated) {
-                audioRouteManager.scheduleEarpieceTransition()
+        // Single Hook for audio path and notification updates
+        CallStateManager.onCallStateChangedHook = { changedCall, state ->
+            if (state == Call.STATE_ACTIVE) {
+                val callDetails = changedCall.details
+                val callExtras = callDetails?.extras ?: android.os.Bundle.EMPTY
+                val handle = callDetails?.accountHandle
+                val isSimByHandle = handle?.componentName?.className?.contains("SimulatedConnectionService") == true
+                val callIsSimulated = callExtras.containsKey(TelecomConstants.EXTRA_ALIBI_CALL_ID) || isSimByHandle
+
+                CallStateManager.reapplyAudioIntents()
+                if (!callIsSimulated && !CallStateManager.isSpeakerOn.value) {
+                    audioRouteManager.scheduleEarpieceTransition()
+                }
             }
         }
     }

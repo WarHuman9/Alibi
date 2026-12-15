@@ -95,7 +95,7 @@ object CallStateManager {
         .map { calls -> calls.values.any { it.state != Call.STATE_DISCONNECTED && it.state != Call.STATE_DISCONNECTING } }
         .stateIn(scope, SharingStarted.Eagerly, false)
 
-    val busyMessage: StateFlow<String?> = CallCoordinator.busyMessage
+    val busyMessage: StateFlow<String?> get() = CallCoordinator.busyMessage
 
     val isHolding: StateFlow<Boolean> = state.map { it.isHolding }.stateIn(scope, SharingStarted.Eagerly, false)
 
@@ -133,6 +133,8 @@ object CallStateManager {
     }
 
     @Volatile private var isAudioHandlerPriority = false
+    @Volatile private var userMuteIntent: Boolean = false
+    @Volatile private var userSpeakerIntent: Boolean = false
 
     @Synchronized
     fun setAudioHandlers(mute: (Boolean) -> Unit, speaker: (Boolean) -> Unit, priority: Boolean = false) {
@@ -152,12 +154,44 @@ object CallStateManager {
         }
     }
 
-    fun setIsMuted(muted: Boolean) { _isMuted.value = muted }
-    fun setIsSpeakerOn(on: Boolean) { _isSpeakerOn.value = on }
+    fun setIsMuted(muted: Boolean) { 
+        _isMuted.value = muted 
+        userMuteIntent = muted
+    }
+    
+    fun setIsSpeakerOn(on: Boolean) { 
+        _isSpeakerOn.value = on 
+        userSpeakerIntent = on
+    }
+
     fun setIsHolding(holding: Boolean, id: String? = null) { /* Handled by session metadata updates */ }
 
-    fun toggleMute() { onMuteRequested?.invoke(!isMuted.value) }
-    fun toggleSpeaker() { onSpeakerRequested?.invoke(!isSpeakerOn.value) }
+    fun toggleMute() {
+        val newMute = !_isMuted.value
+        _isMuted.value = newMute
+        userMuteIntent = newMute
+        onMuteRequested?.invoke(newMute)
+    }
+
+    fun toggleSpeaker() {
+        val newSpeaker = !_isSpeakerOn.value
+        _isSpeakerOn.value = newSpeaker
+        userSpeakerIntent = newSpeaker
+        onSpeakerRequested?.invoke(newSpeaker)
+    }
+
+    fun reapplyAudioIntents() {
+        Log.d(TAG, "Re-applying user audio intents: mute=$userMuteIntent, speaker=$userSpeakerIntent")
+        onMuteRequested?.invoke(userMuteIntent)
+        onSpeakerRequested?.invoke(userSpeakerIntent)
+    }
+
+    fun resetAudioIntents() {
+        userMuteIntent = false
+        userSpeakerIntent = false
+        _isMuted.value = false
+        _isSpeakerOn.value = false
+    }
 
     fun updateAudioState(muted: Boolean, speaker: Boolean) {
         _isMuted.value = muted
@@ -182,7 +216,7 @@ object CallStateManager {
 
             val session = RealCallSession(call, id, context)
             CallRepository.addSession(session)
-            _currentCallId.value = id
+            promoteIfIdleOrEmpty(id)
         }
     }
 
@@ -204,6 +238,9 @@ object CallStateManager {
             
             Log.d(TAG, "Smart Promotion: $id removed, next primary is $nextId")
             _currentCallId.value = nextId
+        }
+        if (CallRepository.sessions.value.isEmpty()) {
+            resetAudioIntents()
         }
     }
 
@@ -237,6 +274,7 @@ object CallStateManager {
 
     fun answer(id: String? = null) {
         val targetId = id ?: currentCallId.value ?: return
+        _currentCallId.value = targetId
         CallRepository.getSession(targetId)?.answer()
     }
 
@@ -252,6 +290,7 @@ object CallStateManager {
 
     fun resume(id: String? = null) {
         val targetId = id ?: currentCallId.value ?: return
+        _currentCallId.value = targetId
         CallRepository.getSession(targetId)?.resume()
     }
 
@@ -266,7 +305,7 @@ object CallStateManager {
     fun registerConnection(id: String, connection: com.warhuman.alibi.service.SimulatedConnection) {
         val session = com.warhuman.alibi.telecom.session.SimulatedCallSession(connection, id)
         CallRepository.addSession(session)
-        _currentCallId.value = id
+        promoteIfIdleOrEmpty(id)
     }
 
     fun unregisterConnection(id: String) { removeCall(id) }
@@ -275,13 +314,16 @@ object CallStateManager {
         CallRepository.sessions.value.values.forEach { it.hangup() }
         CallRepository.clear()
         _currentCallId.value = null
+        if (CallRepository.sessions.value.isEmpty()) {
+            resetAudioIntents()
+        }
     }
 
     fun addCall(id: String, info: CallMetadata) {
         Log.d(TAG, "addCall (optimistic): $id")
         if (CallRepository.getSession(id) == null) {
             CallRepository.addSession(com.warhuman.alibi.telecom.session.OptimisticCallSession(info))
-            _currentCallId.value = id
+            promoteIfIdleOrEmpty(id)
         }
     }
 
@@ -304,7 +346,16 @@ object CallStateManager {
                 startTime = request.startTime ?: System.currentTimeMillis()
             )
             CallRepository.addSession(com.warhuman.alibi.telecom.session.OptimisticCallSession(optimistic))
-            _currentCallId.value = targetId
+            promoteIfIdleOrEmpty(targetId)
+        }
+    }
+
+    private fun promoteIfIdleOrEmpty(id: String) {
+        val currentId = _currentCallId.value
+        val currentSession = currentId?.let { CallRepository.getSession(it) }
+        val currentMeta = currentSession?.metadata?.value
+        if (currentId == null || currentMeta == null || currentMeta.state == Call.STATE_DISCONNECTED) {
+            _currentCallId.value = id
         }
     }
     

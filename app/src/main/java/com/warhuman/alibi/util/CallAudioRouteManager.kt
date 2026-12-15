@@ -5,6 +5,7 @@ import android.os.Looper
 import android.telecom.CallAudioState
 import android.telecom.InCallService
 import android.util.Log
+import com.warhuman.alibi.telecom.CallStateManager
 
 /**
  * Handles audio route management (earpiece/speaker) for calls.
@@ -16,6 +17,7 @@ class CallAudioRouteManager(private val service: InCallService) {
 
     fun setSpeaker(enabled: Boolean) {
         try {
+            clearPendingTransitions()
             Log.d(TAG, "Setting speaker: $enabled")
             @Suppress("DEPRECATION")
             service.setAudioRoute(if (enabled) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE)
@@ -38,15 +40,24 @@ class CallAudioRouteManager(private val service: InCallService) {
      * This is often needed because the system might take a moment to stabilize the audio path.
      */
     fun scheduleEarpieceTransition(delayMillis: Long = 200) {
+        clearPendingTransitions()
         Log.d(TAG, "Scheduling audio route to EARPIECE in ${delayMillis}ms.")
         mainHandler.postDelayed({
             try {
-                @Suppress("DEPRECATION")
-                service.setAudioRoute(CallAudioState.ROUTE_EARPIECE)
-                Log.d(TAG, "Delayed audio route set to EARPIECE.")
+                if (!CallStateManager.isSpeakerOn.value) {
+                    @Suppress("DEPRECATION")
+                    service.setAudioRoute(CallAudioState.ROUTE_EARPIECE)
+                    Log.d(TAG, "Delayed audio route set to EARPIECE.")
+                } else {
+                    Log.d(TAG, "Skipped delayed earpiece transition: Speaker is enabled by user.")
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to set audio route in delayed handler", e)
             }
         }, delayMillis)
+    }
+
+    fun clearPendingTransitions() {
+        mainHandler.removeCallbacksAndMessages(null)
     }
 }

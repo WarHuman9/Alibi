@@ -24,8 +24,7 @@ object CallCoordinator {
             combine(metadataFlows) { metas ->
                 val active = metas.filter { it.state != Call.STATE_DISCONNECTED && it.state != Call.STATE_DISCONNECTING }
                 when {
-                    active.any { it.isRealCall } -> "A real call is currently happening. Try again later."
-                    active.any { it.isSimulated } -> "There is already an ongoing Simulated call. Try again later."
+                    active.isNotEmpty() -> "There is an ongoing call. Try again later."
                     else -> null
                 }
             }
