@@ -40,6 +40,11 @@ class InCallActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            @Suppress("DEPRECATION")
+            window.isStatusBarContrastEnforced = false
+        }
         updateLockscreenFlags(true)
 
         lifecycleScope.launch {
@@ -60,30 +65,60 @@ class InCallActivity : ComponentActivity() {
             val callScreenStyle by appPrefs.callScreenStyle.collectAsStateWithLifecycle()
             val themeMode by appPrefs.themeMode.collectAsStateWithLifecycle()
 
-            DisposableEffect(callScreenStyle) {
+            val isSystemInDark = androidx.compose.foundation.isSystemInDarkTheme()
+            val isDarkTheme = when (themeMode) {
+                1 -> false
+                2 -> true
+                else -> isSystemInDark
+            }
+
+            DisposableEffect(callScreenStyle, isDarkTheme) {
                 val window = (context as? Activity)?.window
-                if (window != null && callScreenStyle == 2) {
-                    @Suppress("DEPRECATION")
-                    window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-                    window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                } else if (window != null) {
-                    @Suppress("DEPRECATION")
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-                    window.setBackgroundDrawable(null)
+                if (window != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        if (callScreenStyle == 2) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                            window.setBackgroundBlurRadius(64)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                            window.setBackgroundBlurRadius(0)
+                        }
+                    }
+                    if (callScreenStyle == 2) {
+                        @Suppress("DEPRECATION")
+                        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                        window.setBackgroundDrawable(null)
+                    }
+
+                    val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                    val showLightIcons = isDarkTheme
+                    insetsController.isAppearanceLightStatusBars = !showLightIcons
+                    insetsController.isAppearanceLightNavigationBars = !showLightIcons
                 }
                 onDispose {
                     val win = (context as? Activity)?.window
-                    @Suppress("DEPRECATION")
-                    win?.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-                    win?.setBackgroundDrawable(null)
+                    if (win != null) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            win.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                            win.setBackgroundBlurRadius(0)
+                        }
+                        @Suppress("DEPRECATION")
+                        win.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                        win.setBackgroundDrawable(null)
+                    }
                 }
             }
 
             AlibiTheme(themeMode = themeMode) {
+                val currentCallIdFromManager by CallStateManager.currentCallId.collectAsStateWithLifecycle()
                 val activeCalls by CallStateManager.activeCalls.collectAsStateWithLifecycle()
                 var hasObservedCallSession by remember(currentCallIdState) { mutableStateOf(false) }
 
-                val targetId = currentCallIdState ?: activeCalls.keys.firstOrNull()
+                val targetId = currentCallIdFromManager ?: currentCallIdState ?: activeCalls.keys.firstOrNull()
 
                 val currentCallMeta = currentCallIdState?.let { activeCalls[it] }
                 val isRinging = if (currentCallMeta != null) {
@@ -99,15 +134,27 @@ class InCallActivity : ComponentActivity() {
 
                 LaunchedEffect(currentCallIdState, activeCalls) {
                     val currentId = currentCallIdState
+                    val noActiveCallsRemain = activeCalls.values.none {
+                        it.state == Call.STATE_CONNECTING ||
+                        it.state == Call.STATE_DIALING ||
+                        it.state == Call.STATE_RINGING ||
+                        it.state == Call.STATE_ACTIVE ||
+                        it.state == Call.STATE_HOLDING
+                    }
+
                     if (currentId != null && activeCalls.containsKey(currentId)) {
                         hasObservedCallSession = true
                         val meta = activeCalls[currentId]
                         if (meta != null && (meta.state == Call.STATE_DISCONNECTED || meta.state == Call.STATE_DISCONNECTING)) {
-                            Log.d("[Alibi_FSI]", "Call $currentId observed as disconnected. Finishing InCallActivity.")
-                            finishAndRemoveTask()
+                            if (noActiveCallsRemain) {
+                                Log.d("[Alibi_FSI]", "Call $currentId observed as disconnected and no active calls remain. Finishing InCallActivity.")
+                                delay(1200L)
+                                finishAndRemoveTask()
+                            }
                         }
-                    } else if (hasObservedCallSession) {
-                        Log.d("[Alibi_FSI]", "Call $currentId removed after observation. Finishing InCallActivity.")
+                    } else if (hasObservedCallSession && noActiveCallsRemain) {
+                        Log.d("[Alibi_FSI]", "Call $currentId removed after observation and no active calls remain. Finishing InCallActivity.")
+                        delay(1200L)
                         finishAndRemoveTask()
                     }
                 }

@@ -75,7 +75,7 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:excludeFromRecents="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleInstance"
             android:taskAffinity="com.warhuman.alibi.incall"
             android:theme="@style/Theme.Alibi.InCall" />
 

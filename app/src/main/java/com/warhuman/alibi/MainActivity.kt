@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -21,7 +22,6 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.warhuman.alibi.telecom.CallStateManager
-import com.warhuman.alibi.ui.ActiveCallRoute
 import com.warhuman.alibi.ui.ContactProfileRoute
 import com.warhuman.alibi.ui.MainTabScreen
 import com.warhuman.alibi.ui.MainTabsRoute
@@ -54,6 +54,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            @Suppress("DEPRECATION")
+            window.isStatusBarContrastEnforced = false
+        }
         configureLockscreenFlags()
         
         lifecycleScope.launch {
@@ -199,7 +204,7 @@ class MainActivity : ComponentActivity() {
                     Log.d("Alibi_Onboarding", "Launching Contacts permission")
                     contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
                 }
-                needsPhoneState || needsPhoneNumbers -> {
+                (needsPhoneState || needsPhoneNumbers) -> {
                     Log.d("Alibi_Onboarding", "Launching Phone permissions")
                     val permissions = mutableListOf(Manifest.permission.READ_PHONE_STATE)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -216,7 +221,7 @@ class MainActivity : ComponentActivity() {
                     RoleHelper.openFullScreenIntentSettings(context)
                 }
                 else -> {
-                    if (!status.isLegacyCleanedUp) {
+                    if (!status.isLegacyCleanedUp && status.isFullyIntegrated) {
                         Log.d("Alibi_Onboarding", "Onboarding complete. Cleaning up legacy.")
                         viewModel.cleanupLegacy()
                     }
@@ -230,7 +235,26 @@ class MainActivity : ComponentActivity() {
     }
 
     fun triggerRepair() {
-        viewModel.triggerRepair()
+        val status = viewModel.systemStatus.value
+        val needsNotifications = Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        val needsCallLog = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED
+        val needsContacts = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED
+        val needsPhoneState = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED
+        val needsPhoneNumbers = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_NUMBERS) != PackageManager.PERMISSION_GRANTED
+
+        val hasMissingPermissions = needsNotifications || needsCallLog || needsContacts || needsPhoneState || needsPhoneNumbers
+
+        if (hasMissingPermissions) {
+            viewModel.refreshStatus()
+        } else if (!status.isDialerRoleHeld) {
+            RoleHelper.openDefaultDialerSettings(this)
+        } else if (!status.isFullScreenIntentGranted) {
+            RoleHelper.openFullScreenIntentSettings(this)
+        } else {
+            viewModel.triggerRepair()
+        }
     }
 
     companion object {
@@ -274,81 +298,30 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AlibiApp(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel()) {
     val backStack = rememberNavBackStack(MainTabsRoute)
-    val activeCalls by CallStateManager.activeCalls.collectAsStateWithLifecycle()
+    val currentCallId by CallStateManager.currentCallId.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
     val appPrefs = remember(context) { com.warhuman.alibi.telecom.AppPreferences.getInstance(context) }
-    val callScreenStyle by appPrefs.callScreenStyle.collectAsStateWithLifecycle()
 
-    val hasActiveCall = remember(activeCalls) {
-        activeCalls.values.any {
-            it.state == Call.STATE_CONNECTING ||
-            it.state == Call.STATE_DIALING ||
-            it.state == Call.STATE_RINGING ||
-            it.state == Call.STATE_ACTIVE ||
-            it.state == Call.STATE_HOLDING
-        }
-    }
-
-    DisposableEffect(hasActiveCall, callScreenStyle) {
-        val window = (context as? android.app.Activity)?.window
-        if (window != null && hasActiveCall && callScreenStyle == 2) {
-            @Suppress("DEPRECATION")
-            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-        } else if (window != null) {
-            @Suppress("DEPRECATION")
-            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-            window.setBackgroundDrawable(null)
-        }
-        onDispose {
-            val win = (context as? android.app.Activity)?.window
-            @Suppress("DEPRECATION")
-            win?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-            win?.setBackgroundDrawable(null)
-        }
-    }
-
-    // Global navigation sync: Navigate to Call Screen for DIALING, RINGING, ACTIVE, or HOLDING calls
-    LaunchedEffect(activeCalls) {
-        val callToShow = activeCalls.values.find {
-            it.state == Call.STATE_CONNECTING ||
-            it.state == Call.STATE_DIALING ||
-            it.state == Call.STATE_RINGING ||
-            it.state == Call.STATE_ACTIVE ||
-            it.state == Call.STATE_HOLDING
-        }
-
-        if (callToShow != null) {
-            val callId = callToShow.id
-            if (callId.isNotBlank()) {
-                val currentRoute = backStack.lastOrNull()
-                if (currentRoute !is ActiveCallRoute || currentRoute.callId != callId) {
-                    if (currentRoute is ActiveCallRoute) {
-                        Log.d("AlibiApp", "Switching ActiveCallRoute from ${currentRoute.callId} to $callId")
-                        backStack.removeLastOrNull()
-                    } else {
-                        Log.d("AlibiApp", "Navigating to ActiveCallRoute for $callId")
-                    }
-                    backStack.add(ActiveCallRoute(callId))
-                }
+    // Ensure InCallActivity is launched in its dedicated task whenever a call is active
+    LaunchedEffect(currentCallId) {
+        val callId = currentCallId
+        if (!callId.isNullOrBlank()) {
+            val activeMap = CallStateManager.activeCalls.value
+            val callToShow = activeMap[callId] ?: activeMap.values.find {
+                it.state == Call.STATE_CONNECTING ||
+                it.state == Call.STATE_DIALING ||
+                it.state == Call.STATE_RINGING ||
+                it.state == Call.STATE_ACTIVE ||
+                it.state == Call.STATE_HOLDING
             }
-        } else {
-            // If the map becomes empty OR all calls are DISCONNECTED, return to MainTabsRoute
-            if (backStack.any { it is ActiveCallRoute }) {
-                // 100ms settling debounce to allow smooth call handoffs/preemption without navigation flickering
-                delay(100.milliseconds)
-                val recheckedCall = CallStateManager.activeCalls.value.values.find {
-                    it.state == Call.STATE_CONNECTING ||
-                    it.state == Call.STATE_DIALING ||
-                    it.state == Call.STATE_RINGING ||
-                    it.state == Call.STATE_ACTIVE ||
-                    it.state == Call.STATE_HOLDING
+
+            if (callToShow != null && callToShow.id.isNotBlank()) {
+                Log.d("AlibiApp", "Active call detected: ${callToShow.id}. Launching InCallActivity.")
+                val launchIntent = Intent(context, com.warhuman.alibi.ui.InCallActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(com.warhuman.alibi.telecom.TelecomConstants.EXTRA_CALL_ID, callToShow.id)
                 }
-                if (recheckedCall == null && backStack.any { it is ActiveCallRoute }) {
-                    Log.d("AlibiApp", "No active or holding calls detected after 100ms debounce. Clearing backstack to MainTabsRoute.")
-                    backStack.clear()
-                    backStack.add(MainTabsRoute)
-                }
+                context.startActivity(launchIntent)
             }
         }
     }
@@ -379,9 +352,6 @@ fun AlibiApp(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.vie
                             backStack.add(SettingsRoute)
                         }
                     )
-                } as NavEntry<NavKey>
-                is ActiveCallRoute -> NavEntry(key) {
-                    ActiveCallScreen(callId = key.callId)
                 } as NavEntry<NavKey>
                 is ContactProfileRoute -> NavEntry(key) {
                     ContactProfileScreen(
