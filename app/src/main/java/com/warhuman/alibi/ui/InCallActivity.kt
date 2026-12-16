@@ -84,10 +84,15 @@ class InCallActivity : ComponentActivity() {
                             window.setBackgroundBlurRadius(0)
                         }
                     }
-                    if (callScreenStyle == 2) {
+                    val isWallpaperBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    if (callScreenStyle == 2 && isWallpaperBlurSupported) {
                         @Suppress("DEPRECATION")
                         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
                         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                    } else if (callScreenStyle == 2) {
+                        @Suppress("DEPRECATION")
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
                     } else {
                         @Suppress("DEPRECATION")
                         window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)

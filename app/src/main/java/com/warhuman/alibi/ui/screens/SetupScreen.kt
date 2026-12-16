@@ -419,13 +419,7 @@ fun SetupScreen(
                 if (isBusy && busyMessage != null) {
                     BusyBanner(
                         message = busyMessage!!,
-                        onClick = {
-                            val launchIntent = Intent(context, com.warhuman.alibi.ui.InCallActivity::class.java).apply {
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                                currentCallId?.let { putExtra(com.warhuman.alibi.telecom.TelecomConstants.EXTRA_CALL_ID, it) }
-                            }
-                            context.startActivity(launchIntent)
-                        }
+                        onClick = { MainActivity.launchInCallActivity(context, currentCallId) }
                     )
                 }
 

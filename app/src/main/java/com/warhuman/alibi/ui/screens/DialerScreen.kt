@@ -198,13 +198,7 @@ private fun DialerScreenContent(
         if (isBusy && busyMessage != null) {
             BusyBanner(
                 message = busyMessage!!,
-                onClick = {
-                    val launchIntent = Intent(context, InCallActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        currentCallId?.let { putExtra(TelecomConstants.EXTRA_CALL_ID, it) }
-                    }
-                    context.startActivity(launchIntent)
-                }
+                onClick = { MainActivity.launchInCallActivity(context, currentCallId) }
             )
         }
 
@@ -292,6 +286,7 @@ private fun DialerScreenContent(
                 try {
                     @SuppressLint("MissingPermission")
                     telecomHelper?.placeRealCall(phoneNumber, handle, callId)
+                    MainActivity.launchInCallActivity(context, callId)
                 } catch (e: SecurityException) {
                     Log.e("DialerScreen", "SecurityException: Phone permission revoked mid-dial", e)
                     Toast.makeText(context, "Error: Permission revoked", Toast.LENGTH_SHORT).show()
@@ -393,6 +388,24 @@ private fun DialerScreenContent(
 }
 
 // --- Sub-Components ---
+
+@Composable
+private fun BusyBanner(message: String, onClick: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(8.dp),
+            textAlign = TextAlign.Center
+        )
+    }
+}
 
 
 

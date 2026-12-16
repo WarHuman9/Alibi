@@ -1,39 +1,34 @@
 package com.warhuman.alibi
 
-import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import android.telecom.TelecomManager
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.warhuman.alibi.telecom.CallStateManager
+import com.warhuman.alibi.telecom.TelecomConstants
 import com.warhuman.alibi.ui.ContactProfileRoute
+import com.warhuman.alibi.ui.InCallActivity
 import com.warhuman.alibi.ui.MainTabScreen
 import com.warhuman.alibi.ui.MainTabsRoute
 import com.warhuman.alibi.ui.MainViewModel
 import com.warhuman.alibi.ui.SettingsRoute
 import com.warhuman.alibi.ui.SystemStatus
-import com.warhuman.alibi.ui.screens.ActiveCallScreen
+import com.warhuman.alibi.util.OnboardingManager
 import com.warhuman.alibi.ui.screens.ContactProfileScreen
 import com.warhuman.alibi.ui.theme.AlibiTheme
 import com.warhuman.alibi.util.RoleHelper
 import android.Manifest
-import android.app.role.RoleManager
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.telecom.Call
@@ -42,9 +37,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.warhuman.alibi.telecom.SimulationPhase
 import com.warhuman.alibi.util.ProximityController
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.time.Duration.Companion.milliseconds
 
 class MainActivity : ComponentActivity() {
 
@@ -59,15 +52,14 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             window.isStatusBarContrastEnforced = false
         }
-        configureLockscreenFlags()
-        
+
         lifecycleScope.launch {
             CallStateManager.isBusy.collect { isBusy ->
                 if (isBusy) proximityController.start() else proximityController.stop()
             }
         }
         
-        // CRITICAL: Pre-register the simulation account before any call attempts.
+        // Pre-register the simulation account before any call attempts.
         viewModel.onTelecomInitialization()
 
         extractPhoneNumberFromIntent(intent)?.let { number ->
@@ -79,7 +71,7 @@ class MainActivity : ComponentActivity() {
             val appPrefs = remember { com.warhuman.alibi.telecom.AppPreferences.getInstance(applicationContext) }
             val themeMode by appPrefs.themeMode.collectAsStateWithLifecycle()
             
-            AppOnboarding(status) {
+            OnboardingManager.Render(viewModel = viewModel, status = status) {
                 AlibiTheme(themeMode = themeMode) {
                     AlibiApp()
                 }
@@ -90,8 +82,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        configureLockscreenFlags()
-        
+
         extractPhoneNumberFromIntent(intent)?.let { number ->
             viewModel.onDeeplinkReceived(number)
         }
@@ -117,123 +108,6 @@ class MainActivity : ComponentActivity() {
         proximityController.stop()
     }
 
-    private fun configureLockscreenFlags() {
-        // MainActivity does not request lockscreen or keyguard bypass.
-        // Lockscreen display is handled exclusively by InCallActivity.
-    }
-
-    /**
-     * Component to handle sequential permission and role onboarding.
-     * Implements the "Reverse Chain": Notifications -> Call Log -> Dialer Role.
-     */
-    @Composable
-    private fun AppOnboarding(status: SystemStatus, content: @Composable () -> Unit) {
-        val context = this
-        
-        val roleLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.StartActivityForResult()
-        ) { 
-            val isHeld = RoleHelper.isDialerRoleHeld(context)
-            viewModel.updateRoleStatus(isHeld)
-        }
-
-        val phonePermissionsLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.RequestMultiplePermissions()
-        ) { results ->
-            val isGranted = results.values.all { it }
-            viewModel.updatePhonePermissionsStatus(isGranted)
-        }
-
-        val contactsPermissionLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.RequestPermission()
-        ) { isGranted ->
-            viewModel.updateContactsPermissionStatus(isGranted)
-        }
-
-        val callLogPermissionLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.RequestPermission()
-        ) { isGranted -> 
-            viewModel.updateCallLogPermissionStatus(isGranted)
-        }
-
-        val notificationPermissionLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.RequestPermission()
-        ) { isGranted ->
-            viewModel.updateNotificationsPermissionStatus(isGranted)
-        }
-
-        val lifecycleOwner = LocalLifecycleOwner.current
-        val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
-
-        LaunchedEffect(lifecycleState) {
-            if (lifecycleState == Lifecycle.State.RESUMED) {
-                viewModel.refreshStatus()
-            }
-        }
-
-        // Consolidate permission chain logic while preserving the reverse sequence.
-        LaunchedEffect(lifecycleState, status) {
-            if (lifecycleState != Lifecycle.State.RESUMED) return@LaunchedEffect
-            
-            val needsNotifications = Build.VERSION.SDK_INT >= 33 &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            
-            val needsCallLog = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED
-            
-            val needsContacts = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED
-
-            val needsPhoneState = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED
-            val needsPhoneNumbers = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_NUMBERS) != PackageManager.PERMISSION_GRANTED
-            
-            val needsDialerRole = !RoleHelper.isDialerRoleHeld(context)
-            val needsFullScreenIntent = !RoleHelper.canUseFullScreenIntent(context)
-
-            Log.d("Alibi_Onboarding", "Step Check - Notifications: $needsNotifications, CallLog: $needsCallLog, Contacts: $needsContacts, Phone: ${needsPhoneState || needsPhoneNumbers}, Role: $needsDialerRole, FullScreenIntent: $needsFullScreenIntent")
-
-            when {
-                needsNotifications -> {
-                    Log.d("Alibi_Onboarding", "Launching Notifications permission")
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-                needsCallLog -> {
-                    Log.d("Alibi_Onboarding", "Launching Call Log permission")
-                    callLogPermissionLauncher.launch(Manifest.permission.READ_CALL_LOG)
-                }
-                needsContacts -> {
-                    Log.d("Alibi_Onboarding", "Launching Contacts permission")
-                    contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                }
-                (needsPhoneState || needsPhoneNumbers) -> {
-                    Log.d("Alibi_Onboarding", "Launching Phone permissions")
-                    val permissions = mutableListOf(Manifest.permission.READ_PHONE_STATE)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        permissions.add(Manifest.permission.READ_PHONE_NUMBERS)
-                    }
-                    phonePermissionsLauncher.launch(permissions.toTypedArray())
-                }
-                needsDialerRole -> {
-                    Log.d("Alibi_Onboarding", "Requesting Dialer Role")
-                    requestDialerRole(context, roleLauncher)
-                }
-                needsFullScreenIntent -> {
-                    Log.d("Alibi_Onboarding", "Requesting FullScreenIntent / Lockscreen permission")
-                    RoleHelper.openFullScreenIntentSettings(context)
-                }
-                else -> {
-                    if (!status.isLegacyCleanedUp && status.isFullyIntegrated) {
-                        Log.d("Alibi_Onboarding", "Onboarding complete. Cleaning up legacy.")
-                        viewModel.cleanupLegacy()
-                    }
-                }
-            }
-        }
-
-        CompositionLocalProvider(LocalSystemStatus provides status) {
-            content()
-        }
-    }
-
     fun triggerRepair() {
         val status = viewModel.systemStatus.value
         val needsNotifications = Build.VERSION.SDK_INT >= 33 &&
@@ -244,22 +118,36 @@ class MainActivity : ComponentActivity() {
         val needsPhoneNumbers = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_NUMBERS) != PackageManager.PERMISSION_GRANTED
 
-        val hasMissingPermissions = needsNotifications || needsCallLog || needsContacts || needsPhoneState || needsPhoneNumbers
+        val hasMissingRuntimePermissions = needsNotifications || needsCallLog || needsContacts || needsPhoneState || needsPhoneNumbers
 
-        if (hasMissingPermissions) {
-            viewModel.refreshStatus()
-        } else if (!status.isDialerRoleHeld) {
-            RoleHelper.openDefaultDialerSettings(this)
-        } else if (!status.isFullScreenIntentGranted) {
-            RoleHelper.openFullScreenIntentSettings(this)
-        } else {
-            viewModel.triggerRepair()
+        when {
+            hasMissingRuntimePermissions -> {
+                RoleHelper.openAppDetailsSettings(this)
+            }
+            !status.isDialerRoleHeld -> {
+                RoleHelper.openDefaultDialerSettings(this)
+            }
+            !status.isFullScreenIntentGranted -> {
+                RoleHelper.openFullScreenIntentSettings(this)
+            }
+            else -> {
+                viewModel.triggerRepair()
+            }
         }
     }
 
     companion object {
         val LocalSystemStatus = staticCompositionLocalOf { SystemStatus() }
         private const val TAG = "MainActivity"
+
+        fun launchInCallActivity(context: Context, callId: String?) {
+            if (callId.isNullOrBlank()) return
+            val launchIntent = Intent(context, InCallActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(TelecomConstants.EXTRA_CALL_ID, callId)
+            }
+            context.startActivity(launchIntent)
+        }
 
         private fun extractPhoneNumberFromIntent(intent: Intent?): String? {
             if (intent == null) return null
@@ -274,23 +162,6 @@ class MainActivity : ComponentActivity() {
             val extraNumber = intent.getStringExtra(Intent.EXTRA_PHONE_NUMBER)?.takeIf { it.isNotBlank() }
             val rawNumber = dataNumber ?: extraNumber ?: return null
             return Uri.decode(rawNumber)
-        }
-
-        private fun requestDialerRole(activity: Activity, launcher: androidx.activity.result.ActivityResultLauncher<Intent>) {
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val roleManager = activity.getSystemService(ROLE_SERVICE) as RoleManager
-                    if (roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
-                        launcher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER))
-                    }
-                } else {
-                    val intent = Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER)
-                        .putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, activity.packageName)
-                    launcher.launch(intent)
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error requesting dialer role", e)
-            }
         }
     }
 }
@@ -314,14 +185,9 @@ fun AlibiApp(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.vie
                 it.state == Call.STATE_ACTIVE ||
                 it.state == Call.STATE_HOLDING
             }
-
             if (callToShow != null && callToShow.id.isNotBlank()) {
                 Log.d("AlibiApp", "Active call detected: ${callToShow.id}. Launching InCallActivity.")
-                val launchIntent = Intent(context, com.warhuman.alibi.ui.InCallActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    putExtra(com.warhuman.alibi.telecom.TelecomConstants.EXTRA_CALL_ID, callToShow.id)
-                }
-                context.startActivity(launchIntent)
+                MainActivity.launchInCallActivity(context, callToShow.id)
             }
         }
     }

@@ -238,26 +238,46 @@ fun ActiveCallContent(
         lastDurationText = timeText
     }
 
+    val isWallpaperBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
     val backgroundBrush = when (callScreenStyle) {
         1 -> { // Subtle
             if (isDarkTheme) Brush.verticalGradient(colors = listOf(Color(0xFF121212), Color(0xFF1E1E1E)))
             else SolidColor(MaterialTheme.colorScheme.background)
         }
-        2 -> { // Transparent (Frosted Glass / Foggy backdrop)
-            if (isDarkTheme) {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF2A3042).copy(alpha = 0.60f),
-                        Color(0xFF121620).copy(alpha = 0.75f)
+        2 -> { // Transparent / Frosted Fog
+            if (isWallpaperBlurSupported) {
+                if (isDarkTheme) {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF2A3042).copy(alpha = 0.60f),
+                            Color(0xFF121620).copy(alpha = 0.75f)
+                        )
                     )
-                )
-            } else {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.70f),
-                        Color(0xFFE2E8F0).copy(alpha = 0.80f)
+                } else {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.70f),
+                            Color(0xFFE2E8F0).copy(alpha = 0.80f)
+                        )
                     )
-                )
+                }
+            } else { // Fallback for API < 31: Angled Gradient with Transparent Fog Overlay
+                if (isDarkTheme) {
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF06101E),
+                            Color(0xFF3A86FF)
+                        )
+                    )
+                } else {
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFD8B4FE),
+                            Color(0xFFA5F3FC)
+                        )
+                    )
+                }
             }
         }
         else -> { // 0 = Angled Gradient (Bottom-Left to Top-Right)
