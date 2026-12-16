@@ -56,6 +56,10 @@ class AppPreferences private constructor(context: Context) {
     private val _callScreenStyle = MutableStateFlow(prefs.getInt(KEY_CALL_SCREEN_STYLE, 0))
     val callScreenStyle: StateFlow<Int> = _callScreenStyle.asStateFlow()
 
+    // 8. MIUI Tutorial Acknowledged
+    private val _miuiTutorialAcknowledged = MutableStateFlow(prefs.getBoolean(KEY_MIUI_TUTORIAL_ACKNOWLEDGED, false))
+    val miuiTutorialAcknowledged: StateFlow<Boolean> = _miuiTutorialAcknowledged.asStateFlow()
+
     fun setThemeMode(mode: Int) {
         _themeMode.value = mode
         scope.launch { prefs.edit { putInt(KEY_THEME_MODE, mode) } }
@@ -98,6 +102,11 @@ class AppPreferences private constructor(context: Context) {
     fun setCallScreenStyle(style: Int) {
         _callScreenStyle.value = style
         scope.launch { prefs.edit { putInt(KEY_CALL_SCREEN_STYLE, style) } }
+    }
+
+    fun setMiuiTutorialAcknowledged(acknowledged: Boolean) {
+        _miuiTutorialAcknowledged.value = acknowledged
+        scope.launch { prefs.edit { putBoolean(KEY_MIUI_TUTORIAL_ACKNOWLEDGED, acknowledged) } }
     }
 
     // Consecutive SIM tracking for smart default suggestion
@@ -146,6 +155,7 @@ class AppPreferences private constructor(context: Context) {
         private const val KEY_CALL_SCREEN_STYLE = "call_screen_style"
         private const val KEY_LAST_SIM_ID = "last_sim_id"
         private const val KEY_CONSECUTIVE_SIM_COUNT = "consecutive_sim_count"
+        private const val KEY_MIUI_TUTORIAL_ACKNOWLEDGED = "miui_tutorial_acknowledged"
 
         @Volatile
         private var INSTANCE: AppPreferences? = null

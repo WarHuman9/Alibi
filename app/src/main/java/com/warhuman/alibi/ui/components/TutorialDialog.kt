@@ -4,16 +4,19 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BuildCircle
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.warhuman.alibi.ui.theme.AlibiTheme
+import com.warhuman.alibi.util.RoleHelper
 
 /**
  * Step-by-step tutorial dialog guiding users on how to enable
@@ -105,6 +108,114 @@ fun FsiTutorialDialog(
     )
 }
 
+/**
+ * Special configuration tutorial dialog for Xiaomi / Redmi / Poco / MIUI / HyperOS devices.
+ * Custom OSs enforce proprietary background and lockscreen restrictions that require manual setup.
+ */
+@Composable
+fun MiuiTutorialDialog(
+    onDismissRequest: () -> Unit
+) {
+    val context = LocalContext.current
+
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.BuildCircle,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(32.dp)
+            )
+        },
+        title = {
+            Text(
+                text = "MIUI / HyperOS Setup Required",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Xiaomi / MIUI / HyperOS devices require three manual settings for incoming calls and scheduled simulations to function reliably in the background.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Required MIUI / HyperOS Steps:",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+
+                        TutorialStepItem(
+                            step = "1",
+                            text = "Enable Autostart: Allows background incoming call simulation and cold starts."
+                        )
+                        OutlinedButton(
+                            onClick = { RoleHelper.openMiuiAutostartSettings(context) },
+                            modifier = Modifier.fillMaxWidth().height(36.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Text("Configure Autostart", style = MaterialTheme.typography.labelMedium)
+                        }
+
+                        Spacer(modifier = Modifier.height(2.dp))
+
+                        TutorialStepItem(
+                            step = "2",
+                            text = "Enable 'Display Pop-up Windows' & 'Show on Lock Screen' under Permissions."
+                        )
+                        OutlinedButton(
+                            onClick = { RoleHelper.openMiuiOtherPermissionsSettings(context) },
+                            modifier = Modifier.fillMaxWidth().height(36.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Text("Configure Permissions", style = MaterialTheme.typography.labelMedium)
+                        }
+
+                        Spacer(modifier = Modifier.height(2.dp))
+
+                        TutorialStepItem(
+                            step = "3",
+                            text = "Enable Lockscreen Notifications content in App Notification Settings."
+                        )
+                        OutlinedButton(
+                            onClick = { RoleHelper.openNotificationSettings(context) },
+                            modifier = Modifier.fillMaxWidth().height(36.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Text("Configure Notifications", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismissRequest) {
+                Text("Done")
+            }
+        }
+    )
+}
+
 @Composable
 private fun TutorialStepItem(step: String, text: String) {
     Row(
@@ -141,6 +252,18 @@ fun FsiTutorialDialogPreview() {
             FsiTutorialDialog(
                 onDismissRequest = {},
                 onOpenSystemSettings = {}
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun MiuiTutorialDialogPreview() {
+    AlibiTheme {
+        Surface(modifier = Modifier.fillMaxSize()) {
+            MiuiTutorialDialog(
+                onDismissRequest = {}
             )
         }
     }
