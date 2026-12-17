@@ -1,6 +1,17 @@
 package com.warhuman.alibi.telecom
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import com.warhuman.alibi.compat.oem.OneUiOemHandler
+import com.warhuman.alibi.compat.oem.XiaomiOemHandler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppPreferencesTest {
@@ -8,5 +19,167 @@ class AppPreferencesTest {
     @Test
     fun preferenceDefaults_areCorrect() {
         assertEquals("ASK_EACH_TIME", AppPreferences.ASK_EACH_TIME)
+    }
+
+    @Test
+    fun legacyMiuiTutorialAcknowledgement_migratesToSetupGuidesAndRemovesLegacyKey() {
+        val fakePrefs = InMemorySharedPreferences(
+            initialValues = mapOf("miui_tutorial_acknowledged" to true)
+        )
+        val appPrefs = AppPreferences.createForTesting(fakeContext(fakePrefs))
+
+        assertTrue(appPrefs.isSetupGuideAcknowledged(XiaomiOemHandler.GUIDE_ID))
+        assertEquals(setOf(XiaomiOemHandler.GUIDE_ID), appPrefs.acknowledgedSetupGuides.value)
+        assertEquals(
+            setOf(XiaomiOemHandler.GUIDE_ID),
+            fakePrefs.getStringSet("acknowledged_setup_guides", null)
+        )
+        assertFalse(fakePrefs.contains("miui_tutorial_acknowledged"))
+    }
+
+    @Test
+    fun acknowledgeSetupGuide_preservesAllIdsAcrossConcurrentAndSequentialCalls() = runBlocking {
+        val fakePrefs = InMemorySharedPreferences(
+            initialValues = mapOf("miui_tutorial_acknowledged" to true)
+        )
+        val appPrefs = AppPreferences.createForTesting(fakeContext(fakePrefs))
+
+        val guideIds = listOf(
+            OneUiOemHandler.GUIDE_ID,
+            "custom_guide_1",
+            "custom_guide_2",
+            "custom_guide_3",
+            "custom_guide_4"
+        )
+
+        guideIds.map { id ->
+            async(Dispatchers.Default) {
+                appPrefs.acknowledgeSetupGuide(id)
+            }
+        }.awaitAll()
+
+        val expected = (guideIds + XiaomiOemHandler.GUIDE_ID).toSet()
+        assertEquals(expected, appPrefs.acknowledgedSetupGuides.value)
+
+        // Wait briefly for IO persistence coroutines to finish and verify no stale overwrite occurred.
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (fakePrefs.getStringSet("acknowledged_setup_guides", null) == expected) {
+                break
+            }
+            Thread.sleep(10L)
+        }
+        assertEquals(expected, fakePrefs.getStringSet("acknowledged_setup_guides", null))
+    }
+
+    private fun fakeContext(prefs: SharedPreferences): Context {
+        return object : ContextWrapper(null) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
+        }
+    }
+
+    private class InMemorySharedPreferences(
+        initialValues: Map<String, Any?> = emptyMap()
+    ) : SharedPreferences {
+        private val lock = Any()
+        private val data = initialValues.toMutableMap()
+
+        override fun getAll(): MutableMap<String, *> = synchronized(lock) { data.toMutableMap() }
+
+        override fun getString(key: String?, defValue: String?): String? =
+            synchronized(lock) { data[key] as? String ?: defValue }
+
+        @Suppress("UNCHECKED_CAST")
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+            synchronized(lock) { (data[key] as? Set<String>)?.toMutableSet() ?: defValues }
+
+        override fun getInt(key: String?, defValue: Int): Int =
+            synchronized(lock) { data[key] as? Int ?: defValue }
+
+        override fun getLong(key: String?, defValue: Long): Long =
+            synchronized(lock) { data[key] as? Long ?: defValue }
+
+        override fun getFloat(key: String?, defValue: Float): Float =
+            synchronized(lock) { data[key] as? Float ?: defValue }
+
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+            synchronized(lock) { data[key] as? Boolean ?: defValue }
+
+        override fun contains(key: String?): Boolean = synchronized(lock) { data.containsKey(key) }
+
+        override fun edit(): SharedPreferences.Editor = EditorImpl()
+
+        override fun registerOnSharedPreferenceChangeListener(
+            listener: SharedPreferences.OnSharedPreferenceChangeListener?
+        ) = Unit
+
+        override fun unregisterOnSharedPreferenceChangeListener(
+            listener: SharedPreferences.OnSharedPreferenceChangeListener?
+        ) = Unit
+
+        private inner class EditorImpl : SharedPreferences.Editor {
+            private val pending = mutableMapOf<String, Any?>()
+            private val removals = mutableSetOf<String>()
+            private var clearAll = false
+
+            override fun putString(key: String, value: String?): SharedPreferences.Editor = apply {
+                pending[key] = value
+                removals.remove(key)
+            }
+
+            override fun putStringSet(key: String, values: MutableSet<String>?): SharedPreferences.Editor = apply {
+                pending[key] = values?.toSet()
+                removals.remove(key)
+            }
+
+            override fun putInt(key: String, value: Int): SharedPreferences.Editor = apply {
+                pending[key] = value
+                removals.remove(key)
+            }
+
+            override fun putLong(key: String, value: Long): SharedPreferences.Editor = apply {
+                pending[key] = value
+                removals.remove(key)
+            }
+
+            override fun putFloat(key: String, value: Float): SharedPreferences.Editor = apply {
+                pending[key] = value
+                removals.remove(key)
+            }
+
+            override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor = apply {
+                pending[key] = value
+                removals.remove(key)
+            }
+
+            override fun remove(key: String): SharedPreferences.Editor = apply {
+                removals.add(key)
+                pending.remove(key)
+            }
+
+            override fun clear(): SharedPreferences.Editor = apply {
+                clearAll = true
+                pending.clear()
+                removals.clear()
+            }
+
+            override fun commit(): Boolean {
+                apply()
+                return true
+            }
+
+            override fun apply() {
+                synchronized(lock) {
+                    if (clearAll) {
+                        data.clear()
+                    }
+                    removals.forEach { data.remove(it) }
+                    pending.forEach { (k, v) ->
+                        if (v == null) data.remove(k) else data[k] = v
+                    }
+                }
+            }
+        }
     }
 }

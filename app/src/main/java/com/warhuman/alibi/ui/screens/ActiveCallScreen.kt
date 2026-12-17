@@ -30,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.warhuman.alibi.compat.DeviceCompat
+import com.warhuman.alibi.compat.model.DeviceCapabilities
 import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.telecom.TelecomPrefs
@@ -238,7 +240,13 @@ fun ActiveCallContent(
         lastDurationText = timeText
     }
 
-    val isWallpaperBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val context = LocalContext.current
+    val isInspectionMode = LocalInspectionMode.current
+    val isWallpaperBlurSupported = if (!isInspectionMode) {
+        DeviceCompat.capabilities(context).supportsWindowBlur
+    } else {
+        remember { DeviceCapabilities.from().supportsWindowBlur }
+    }
 
     val backgroundBrush = when (callScreenStyle) {
         1 -> { // Subtle
@@ -319,7 +327,7 @@ fun ActiveCallContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
-                        if (callScreenStyle == 2 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        if (callScreenStyle == 2 && isWallpaperBlurSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             Modifier.blur(36.dp)
                         } else Modifier
                     )

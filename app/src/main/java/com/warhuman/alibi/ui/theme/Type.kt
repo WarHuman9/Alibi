@@ -9,13 +9,17 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.warhuman.alibi.R
+import com.warhuman.alibi.compat.model.DeviceCapabilities
 
 /**
  * Google Sans Flex Variable FontFamily.
  * Uses FontVariation settings (weight & grade) on API 26+ (Android 8.0+),
  * with a clean fallback to FontFamily.SansSerif on API 24-25 or legacy hardware.
  */
-val GoogleSansFlexFamily: FontFamily = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+val GoogleSansFlexFamily: FontFamily = if (
+    DeviceCapabilities.from().supportsVariableFontVariation &&
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+) {
     try {
         FontFamily(
             Font(

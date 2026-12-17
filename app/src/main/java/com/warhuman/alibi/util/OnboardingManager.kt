@@ -16,10 +16,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.warhuman.alibi.MainActivity
+import com.warhuman.alibi.compat.DeviceCompat
+import com.warhuman.alibi.compat.model.DeviceSetupGuide
 import com.warhuman.alibi.telecom.AppPreferences
 import com.warhuman.alibi.ui.MainViewModel
 import com.warhuman.alibi.ui.SystemStatus
-import com.warhuman.alibi.ui.components.MiuiTutorialDialog
+import com.warhuman.alibi.ui.components.DeviceSetupTutorialDialog
 
 object OnboardingManager {
 
@@ -31,8 +33,8 @@ object OnboardingManager {
     ) {
         val context = LocalContext.current
         val appPrefs = remember(context) { AppPreferences.getInstance(context) }
-        val isMiuiTutorialAcknowledged by appPrefs.miuiTutorialAcknowledged.collectAsStateWithLifecycle()
-        var showMiuiTutorial by remember { mutableStateOf(false) }
+        val acknowledgedGuides by appPrefs.acknowledgedSetupGuides.collectAsStateWithLifecycle()
+        var activeSetupGuide by remember { mutableStateOf<DeviceSetupGuide?>(null) }
 
         val roleLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.StartActivityForResult()
@@ -75,8 +77,8 @@ object OnboardingManager {
             }
         }
 
-        LaunchedEffect(lifecycleState, status, isMiuiTutorialAcknowledged) {
-            if (lifecycleState != Lifecycle.State.RESUMED || showMiuiTutorial) return@LaunchedEffect
+        LaunchedEffect(lifecycleState, status, acknowledgedGuides) {
+            if (lifecycleState != Lifecycle.State.RESUMED || activeSetupGuide != null) return@LaunchedEffect
 
             val needsNotifications = Build.VERSION.SDK_INT >= 33 &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -91,6 +93,10 @@ object OnboardingManager {
 
             val needsDialerRole = !RoleHelper.isDialerRoleHeld(context)
             val needsFullScreenIntent = !RoleHelper.canUseFullScreenIntent(context)
+            val setupGuide = DeviceCompat.getSetupGuide(context)
+            val needsDeviceSetup = setupGuide != null &&
+                    setupGuide.showDuringOnboarding &&
+                    !acknowledgedGuides.contains(setupGuide.id)
 
             when {
                 needsNotifications -> {
@@ -115,8 +121,8 @@ object OnboardingManager {
                 needsFullScreenIntent -> {
                     RoleHelper.openFullScreenIntentSettings(context)
                 }
-                RoleHelper.isMiuiOrHyperOs() && !isMiuiTutorialAcknowledged -> {
-                    showMiuiTutorial = true
+                needsDeviceSetup -> {
+                    activeSetupGuide = setupGuide
                 }
                 else -> {
                     if (!status.isLegacyCleanedUp && status.isFullyIntegrated) {
@@ -126,11 +132,13 @@ object OnboardingManager {
             }
         }
 
-        if (showMiuiTutorial) {
-            MiuiTutorialDialog(
+        activeSetupGuide?.let { guide ->
+            DeviceSetupTutorialDialog(
+                guide = guide,
+                onStepAction = { step -> DeviceCompat.launchStep(context, step) },
                 onDismissRequest = {
-                    showMiuiTutorial = false
-                    appPrefs.setMiuiTutorialAcknowledged(true)
+                    activeSetupGuide = null
+                    appPrefs.acknowledgeSetupGuide(guide.id)
                     if (!status.isLegacyCleanedUp && status.isFullyIntegrated) {
                         viewModel.cleanupLegacy()
                     }

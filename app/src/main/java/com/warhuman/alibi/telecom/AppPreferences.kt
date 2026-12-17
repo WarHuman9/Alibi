@@ -3,6 +3,7 @@ package com.warhuman.alibi.telecom
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.warhuman.alibi.compat.oem.XiaomiOemHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -56,9 +58,9 @@ class AppPreferences private constructor(context: Context) {
     private val _callScreenStyle = MutableStateFlow(prefs.getInt(KEY_CALL_SCREEN_STYLE, 0))
     val callScreenStyle: StateFlow<Int> = _callScreenStyle.asStateFlow()
 
-    // 8. MIUI Tutorial Acknowledged
-    private val _miuiTutorialAcknowledged = MutableStateFlow(prefs.getBoolean(KEY_MIUI_TUTORIAL_ACKNOWLEDGED, false))
-    val miuiTutorialAcknowledged: StateFlow<Boolean> = _miuiTutorialAcknowledged.asStateFlow()
+    // 8. Acknowledged Device-Specific Setup Guides
+    private val _acknowledgedSetupGuides = MutableStateFlow(loadAcknowledgedSetupGuides())
+    val acknowledgedSetupGuides: StateFlow<Set<String>> = _acknowledgedSetupGuides.asStateFlow()
 
     fun setThemeMode(mode: Int) {
         _themeMode.value = mode
@@ -104,9 +106,34 @@ class AppPreferences private constructor(context: Context) {
         scope.launch { prefs.edit { putInt(KEY_CALL_SCREEN_STYLE, style) } }
     }
 
-    fun setMiuiTutorialAcknowledged(acknowledged: Boolean) {
-        _miuiTutorialAcknowledged.value = acknowledged
-        scope.launch { prefs.edit { putBoolean(KEY_MIUI_TUTORIAL_ACKNOWLEDGED, acknowledged) } }
+    fun isSetupGuideAcknowledged(guideId: String): Boolean {
+        return _acknowledgedSetupGuides.value.contains(guideId)
+    }
+
+    private val setupGuidesLock = Any()
+
+    fun acknowledgeSetupGuide(guideId: String) {
+        _acknowledgedSetupGuides.update { it + guideId }
+        scope.launch {
+            synchronized(setupGuidesLock) {
+                prefs.edit {
+                    putStringSet(KEY_ACKNOWLEDGED_SETUP_GUIDES, HashSet(_acknowledgedSetupGuides.value))
+                }
+            }
+        }
+    }
+
+    private fun loadAcknowledgedSetupGuides(): Set<String> {
+        val stored = prefs.getStringSet(KEY_ACKNOWLEDGED_SETUP_GUIDES, null)?.toSet() ?: emptySet()
+        val legacyMiuiAck = prefs.getBoolean(KEY_LEGACY_MIUI_TUTORIAL_ACKNOWLEDGED, false)
+        if (!legacyMiuiAck) return stored
+
+        val migrated = stored + XiaomiOemHandler.GUIDE_ID
+        prefs.edit {
+            putStringSet(KEY_ACKNOWLEDGED_SETUP_GUIDES, HashSet(migrated))
+            remove(KEY_LEGACY_MIUI_TUTORIAL_ACKNOWLEDGED)
+        }
+        return migrated
     }
 
     // Consecutive SIM tracking for smart default suggestion
@@ -155,7 +182,8 @@ class AppPreferences private constructor(context: Context) {
         private const val KEY_CALL_SCREEN_STYLE = "call_screen_style"
         private const val KEY_LAST_SIM_ID = "last_sim_id"
         private const val KEY_CONSECUTIVE_SIM_COUNT = "consecutive_sim_count"
-        private const val KEY_MIUI_TUTORIAL_ACKNOWLEDGED = "miui_tutorial_acknowledged"
+        private const val KEY_ACKNOWLEDGED_SETUP_GUIDES = "acknowledged_setup_guides"
+        private const val KEY_LEGACY_MIUI_TUTORIAL_ACKNOWLEDGED = "miui_tutorial_acknowledged"
 
         @Volatile
         private var INSTANCE: AppPreferences? = null
@@ -165,5 +193,7 @@ class AppPreferences private constructor(context: Context) {
                 INSTANCE ?: AppPreferences(context.applicationContext ?: context).also { INSTANCE = it }
             }
         }
+
+        internal fun createForTesting(context: Context): AppPreferences = AppPreferences(context)
     }
 }

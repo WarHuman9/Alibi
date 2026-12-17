@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.warhuman.alibi.compat.model.DeviceSetupGuide
 import com.warhuman.alibi.util.GroupedContact
 import com.warhuman.alibi.util.ContactsHelper
 import com.warhuman.alibi.telecom.TelecomHelper
@@ -243,6 +244,56 @@ fun SystemStatusDashboard(status: SystemStatus, onRepair: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun DeviceSetupCard(
+    guide: DeviceSetupGuide,
+    isAcknowledged: Boolean,
+    onOpenGuide: () -> Unit
+) {
+    Surface(
+        onClick = onOpenGuide,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BuildCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = "Device-Specific Setup",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (isAcknowledged) "${guide.title} (Reviewed)" else guide.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = "Open device setup guide",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

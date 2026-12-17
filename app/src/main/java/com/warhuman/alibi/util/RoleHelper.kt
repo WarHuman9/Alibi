@@ -2,15 +2,18 @@ package com.warhuman.alibi.util
 
 import android.app.NotificationManager
 import android.app.role.RoleManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.telecom.TelecomManager
-import java.util.Locale
+import com.warhuman.alibi.compat.DeviceCompat
 
+/**
+ * Standard Android role and system permission helpers.
+ * OEM-specific settings and quirks live in [DeviceCompat].
+ */
 object RoleHelper {
     fun isDialerRoleHeld(context: Context): Boolean {
         return try {
@@ -40,31 +43,8 @@ object RoleHelper {
         }
     }
 
-    fun isMiuiOrHyperOs(): Boolean {
-        val manufacturer = Build.MANUFACTURER?.lowercase(Locale.ROOT) ?: ""
-        val brand = Build.BRAND?.lowercase(Locale.ROOT) ?: ""
-        if (manufacturer.contains("xiaomi") || manufacturer.contains("redmi") || manufacturer.contains("poco") ||
-            brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco")) {
-            return true
-        }
-        val miuiVersion = try {
-            val propertyClass = Class.forName("android.os.SystemProperties")
-            val getMethod = propertyClass.getMethod("get", String::class.java)
-            getMethod.invoke(null, "ro.miui.ui.version.name") as? String
-        } catch (_: Exception) {
-            null
-        }
-        return !miuiVersion.isNullOrBlank()
-    }
-
     fun openAppDetailsSettings(context: Context) {
-        try {
-            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.fromParts("package", context.packageName, null)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (_: Exception) {}
+        DeviceCompat.openAppDetails(context)
     }
 
     fun openDefaultDialerSettings(context: Context) {
@@ -98,46 +78,5 @@ object RoleHelper {
                 openAppDetailsSettings(context)
             }
         } catch (_: Exception) {}
-    }
-
-    fun openMiuiAutostartSettings(context: Context) {
-        try {
-            val intent = Intent().apply {
-                component = ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            openAppDetailsSettings(context)
-        }
-    }
-
-    fun openMiuiOtherPermissionsSettings(context: Context) {
-        try {
-            val intent = Intent().apply {
-                component = ComponentName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
-                putExtra("extra_pkgname", context.packageName)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            openAppDetailsSettings(context)
-        }
-    }
-
-    fun openNotificationSettings(context: Context) {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            } else {
-                openAppDetailsSettings(context)
-            }
-        } catch (_: Exception) {
-            openAppDetailsSettings(context)
-        }
     }
 }

@@ -10,13 +10,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.warhuman.alibi.compat.model.DeviceSetupGuide
+import com.warhuman.alibi.compat.model.DeviceSetupStep
+import com.warhuman.alibi.compat.model.SetupAction
 import com.warhuman.alibi.ui.theme.AlibiTheme
-import com.warhuman.alibi.util.RoleHelper
 
 /**
  * Step-by-step tutorial dialog guiding users on how to enable
@@ -109,15 +110,15 @@ fun FsiTutorialDialog(
 }
 
 /**
- * Special configuration tutorial dialog for Xiaomi / Redmi / Poco / MIUI / HyperOS devices.
- * Custom OSs enforce proprietary background and lockscreen restrictions that require manual setup.
+ * Generic configuration tutorial dialog for OEM or device-specific background/lockscreen requirements.
+ * Driven entirely by [DeviceSetupGuide] from the compatibility layer.
  */
 @Composable
-fun MiuiTutorialDialog(
+fun DeviceSetupTutorialDialog(
+    guide: DeviceSetupGuide,
+    onStepAction: (DeviceSetupStep) -> Unit,
     onDismissRequest: () -> Unit
 ) {
-    val context = LocalContext.current
-
     AlertDialog(
         onDismissRequest = onDismissRequest,
         icon = {
@@ -130,7 +131,7 @@ fun MiuiTutorialDialog(
         },
         title = {
             Text(
-                text = "MIUI / HyperOS Setup Required",
+                text = guide.title,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
@@ -144,7 +145,7 @@ fun MiuiTutorialDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Xiaomi / MIUI / HyperOS devices require three manual settings for incoming calls and scheduled simulations to function reliably in the background.",
+                    text = guide.summary,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -159,50 +160,27 @@ fun MiuiTutorialDialog(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Required MIUI / HyperOS Steps:",
+                            text = guide.stepsHeader,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
 
-                        TutorialStepItem(
-                            step = "1",
-                            text = "Enable Autostart: Allows background incoming call simulation and cold starts."
-                        )
-                        OutlinedButton(
-                            onClick = { RoleHelper.openMiuiAutostartSettings(context) },
-                            modifier = Modifier.fillMaxWidth().height(36.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) {
-                            Text("Configure Autostart", style = MaterialTheme.typography.labelMedium)
-                        }
-
-                        Spacer(modifier = Modifier.height(2.dp))
-
-                        TutorialStepItem(
-                            step = "2",
-                            text = "Enable 'Display Pop-up Windows' & 'Show on Lock Screen' under Permissions."
-                        )
-                        OutlinedButton(
-                            onClick = { RoleHelper.openMiuiOtherPermissionsSettings(context) },
-                            modifier = Modifier.fillMaxWidth().height(36.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) {
-                            Text("Configure Permissions", style = MaterialTheme.typography.labelMedium)
-                        }
-
-                        Spacer(modifier = Modifier.height(2.dp))
-
-                        TutorialStepItem(
-                            step = "3",
-                            text = "Enable Lockscreen Notifications content in App Notification Settings."
-                        )
-                        OutlinedButton(
-                            onClick = { RoleHelper.openNotificationSettings(context) },
-                            modifier = Modifier.fillMaxWidth().height(36.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) {
-                            Text("Configure Notifications", style = MaterialTheme.typography.labelMedium)
+                        guide.steps.forEachIndexed { index, step ->
+                            if (index > 0) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                            }
+                            TutorialStepItem(
+                                step = (index + 1).toString(),
+                                text = step.description
+                            )
+                            OutlinedButton(
+                                onClick = { onStepAction(step) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) {
+                                Text(step.actionLabel, style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                 }
@@ -259,10 +237,31 @@ fun FsiTutorialDialogPreview() {
 
 @Preview(showBackground = true)
 @Composable
-fun MiuiTutorialDialogPreview() {
+fun DeviceSetupTutorialDialogPreview() {
     AlibiTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
-            MiuiTutorialDialog(
+            DeviceSetupTutorialDialog(
+                guide = DeviceSetupGuide(
+                    id = "preview_guide",
+                    title = "Device Setup Required",
+                    summary = "This device requires additional background and lockscreen settings for reliable simulated calls.",
+                    stepsHeader = "Required Steps:",
+                    steps = listOf(
+                        DeviceSetupStep(
+                            id = "step_1",
+                            description = "Enable Autostart for background call simulations.",
+                            actionLabel = "Configure Autostart",
+                            action = SetupAction.AppDetails
+                        ),
+                        DeviceSetupStep(
+                            id = "step_2",
+                            description = "Allow lockscreen notification content.",
+                            actionLabel = "Configure Notifications",
+                            action = SetupAction.NotificationSettings
+                        )
+                    )
+                ),
+                onStepAction = {},
                 onDismissRequest = {}
             )
         }

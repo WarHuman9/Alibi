@@ -14,15 +14,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.warhuman.alibi.MainActivity
+import com.warhuman.alibi.compat.DeviceCompat
 import com.warhuman.alibi.telecom.AppPreferences
 import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.ui.components.CallStyleInfoSubtext
 import com.warhuman.alibi.ui.components.CallStyleSelectionRow
+import com.warhuman.alibi.ui.components.DeviceSetupCard
+import com.warhuman.alibi.ui.components.DeviceSetupTutorialDialog
 import com.warhuman.alibi.ui.components.FsiTutorialDialog
 import com.warhuman.alibi.ui.components.SystemStatusDashboard
 import com.warhuman.alibi.ui.components.ThemeSelectionRow
@@ -34,14 +38,32 @@ fun SettingsScreen(
     onBackClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val isInspectionMode = LocalInspectionMode.current
     val systemStatus = MainActivity.LocalSystemStatus.current
+    val appPrefs = remember { AppPreferences.getInstance(context) }
+    val acknowledgedGuides by appPrefs.acknowledgedSetupGuides.collectAsStateWithLifecycle()
+    val deviceSetupGuide = remember(context, isInspectionMode) {
+        if (!isInspectionMode) DeviceCompat.getSetupGuide(context) else null
+    }
     var showFsiTutorial by remember { mutableStateOf(false) }
+    var showDeviceSetupTutorial by remember { mutableStateOf(false) }
 
     if (showFsiTutorial) {
         FsiTutorialDialog(
             onDismissRequest = { showFsiTutorial = false },
             onOpenSystemSettings = {
                 RoleHelper.openFullScreenIntentSettings(context)
+            }
+        )
+    }
+
+    if (showDeviceSetupTutorial && deviceSetupGuide != null) {
+        DeviceSetupTutorialDialog(
+            guide = deviceSetupGuide,
+            onStepAction = { step -> DeviceCompat.launchStep(context, step) },
+            onDismissRequest = {
+                showDeviceSetupTutorial = false
+                appPrefs.acknowledgeSetupGuide(deviceSetupGuide.id)
             }
         )
     }
@@ -86,9 +108,16 @@ fun SettingsScreen(
                 }
             )
 
+            deviceSetupGuide?.let { guide ->
+                DeviceSetupCard(
+                    guide = guide,
+                    isAcknowledged = acknowledgedGuides.contains(guide.id),
+                    onOpenGuide = { showDeviceSetupTutorial = true }
+                )
+            }
+
             HorizontalDivider()
 
-            val appPrefs = remember { AppPreferences.getInstance(context) }
             val telecomHelper = remember { TelecomHelper(context) }
             val liveSims by telecomHelper.liveSimAccounts.collectAsStateWithLifecycle(initialValue = emptyList())
             val preferredSimId by appPrefs.preferredSimId.collectAsStateWithLifecycle()
