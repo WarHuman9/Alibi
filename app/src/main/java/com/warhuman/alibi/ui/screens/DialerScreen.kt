@@ -1,7 +1,6 @@
 package com.warhuman.alibi.ui.screens
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.util.Log
 import android.widget.Toast
 import android.provider.CallLog
@@ -33,8 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.warhuman.alibi.MainActivity
@@ -45,9 +42,6 @@ import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.ui.components.AskEachTimeSimDialog
-import com.warhuman.alibi.ui.components.BusyBanner
-import com.warhuman.alibi.ui.InCallActivity
-import com.warhuman.alibi.telecom.TelecomConstants
 import com.warhuman.alibi.util.CallLogHelper
 import com.warhuman.alibi.util.ContactResolver
 import androidx.compose.ui.tooling.preview.Preview
@@ -59,9 +53,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -92,7 +84,8 @@ private fun DialerScreenContent(
     deeplinkNumber: String?,
     onConsumeDeeplink: () -> Unit,
     onNavigateToContactProfile: (phoneNumber: String, contactName: String?) -> Unit,
-    onNavigateToSettings: () -> Unit = {}
+    onNavigateToSettings: () -> Unit = {},
+    previewBusyMessage: String? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -101,8 +94,16 @@ private fun DialerScreenContent(
     val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
     val callLogHelper = remember { CallLogHelper.getInstance(context) }
     
-    val isBusy by CallStateManager.isBusy.collectAsStateWithLifecycle()
-    val busyMessage by CallStateManager.busyMessage.collectAsStateWithLifecycle()
+    val isBusy by if (!isInspectionMode) {
+        CallStateManager.isBusy.collectAsStateWithLifecycle()
+    } else {
+        remember(previewBusyMessage) { mutableStateOf(previewBusyMessage != null) }
+    }
+    val busyMessage by if (!isInspectionMode) {
+        CallStateManager.busyMessage.collectAsStateWithLifecycle()
+    } else {
+        remember(previewBusyMessage) { mutableStateOf(previewBusyMessage) }
+    }
     
     val systemStatus = MainActivity.LocalSystemStatus.current
 
@@ -192,13 +193,18 @@ private fun DialerScreenContent(
     }
 
     val currentCallId by CallStateManager.currentCallId.collectAsStateWithLifecycle()
+    val activeCalls by CallStateManager.activeCalls.collectAsStateWithLifecycle()
+    val targetCallId = currentCallId ?: activeCalls.values.firstOrNull {
+        it.state != android.telecom.Call.STATE_DISCONNECTED &&
+        it.state != android.telecom.Call.STATE_DISCONNECTING
+    }?.id
 
     // --- Layout ---
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (isBusy && busyMessage != null) {
-            BusyBanner(
+            DialerBusyBanner(
                 message = busyMessage!!,
-                onClick = { MainActivity.launchInCallActivity(context, currentCallId) }
+                onClick = { MainActivity.launchInCallActivity(context, targetCallId) }
             )
         }
 
@@ -390,7 +396,7 @@ private fun DialerScreenContent(
 // --- Sub-Components ---
 
 @Composable
-private fun BusyBanner(message: String, onClick: () -> Unit) {
+private fun DialerBusyBanner(message: String, onClick: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -783,7 +789,8 @@ fun DialerScreenPreview() {
         DialerScreenContent(
             deeplinkNumber = null,
             onConsumeDeeplink = {},
-            onNavigateToContactProfile = { _, _ -> }
+            onNavigateToContactProfile = { _, _ -> },
+            previewBusyMessage = "There is an ongoing call. Try again later."
         )
     }
 }

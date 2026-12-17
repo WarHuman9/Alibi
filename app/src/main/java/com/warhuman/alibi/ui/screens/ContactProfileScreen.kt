@@ -113,6 +113,7 @@ fun ContactProfileScreen(
                 try {
                     @SuppressLint("MissingPermission")
                     telecomHelper?.placeRealCall(phoneNumber, handle, callId)
+                    MainActivity.launchInCallActivity(context, callId)
                 } catch (e: Exception) {
                     Log.e("ContactProfileScreen", "Failed to place call", e)
                     Toast.makeText(context, "Failed to place call: ${e.message}", Toast.LENGTH_SHORT).show()

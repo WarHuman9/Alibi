@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
@@ -170,25 +171,30 @@ class MainActivity : ComponentActivity() {
 fun AlibiApp(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel()) {
     val backStack = rememberNavBackStack(MainTabsRoute)
     val currentCallId by CallStateManager.currentCallId.collectAsStateWithLifecycle()
+    val activeCalls by CallStateManager.activeCalls.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
     val appPrefs = remember(context) { com.warhuman.alibi.telecom.AppPreferences.getInstance(context) }
+    var lastLaunchedCallId by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Ensure InCallActivity is launched in its dedicated task whenever a call is active
-    LaunchedEffect(currentCallId) {
+    LaunchedEffect(currentCallId, activeCalls) {
+        val isActiveState = { meta: com.warhuman.alibi.telecom.CallMetadata ->
+            meta.state == Call.STATE_CONNECTING ||
+            meta.state == Call.STATE_DIALING ||
+            meta.state == Call.STATE_RINGING ||
+            meta.state == Call.STATE_ACTIVE ||
+            meta.state == Call.STATE_HOLDING
+        }
         val callId = currentCallId
-        if (!callId.isNullOrBlank()) {
-            val activeMap = CallStateManager.activeCalls.value
-            val callToShow = activeMap[callId] ?: activeMap.values.find {
-                it.state == Call.STATE_CONNECTING ||
-                it.state == Call.STATE_DIALING ||
-                it.state == Call.STATE_RINGING ||
-                it.state == Call.STATE_ACTIVE ||
-                it.state == Call.STATE_HOLDING
-            }
-            if (callToShow != null && callToShow.id.isNotBlank()) {
-                Log.d("AlibiApp", "Active call detected: ${callToShow.id}. Launching InCallActivity.")
-                MainActivity.launchInCallActivity(context, callToShow.id)
-            }
+        val callToShow = callId?.let { activeCalls[it] }?.takeIf(isActiveState)
+            ?: activeCalls.values.find(isActiveState)
+
+        if (callToShow == null) {
+            lastLaunchedCallId = null
+        } else if (callToShow.id.isNotBlank() && callToShow.id != lastLaunchedCallId) {
+            lastLaunchedCallId = callToShow.id
+            Log.d("AlibiApp", "Active call detected: ${callToShow.id}. Launching InCallActivity.")
+            MainActivity.launchInCallActivity(context, callToShow.id)
         }
     }
 
@@ -210,7 +216,9 @@ fun AlibiApp(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.vie
                 is MainTabsRoute -> NavEntry(key) {
                     MainTabScreen(
                         deepLinkTarget = deepLinkTarget,
-                        onNavigateToCall = { _ -> },
+                        onNavigateToCall = { callId ->
+                            MainActivity.launchInCallActivity(context, callId)
+                        },
                         onNavigateToContactProfile = { number, name ->
                             backStack.add(ContactProfileRoute(number, name))
                         },

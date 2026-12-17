@@ -383,7 +383,7 @@ fun SetupScreen(
                     val duration = parsedDuration.coerceIn(0L, 86400L)
                     scope.launch {
                         try {
-                            if (callDirection == CallLog.Calls.OUTGOING_TYPE) {
+                            val launchedCallId = if (callDirection == CallLog.Calls.OUTGOING_TYPE) {
                                 telecomHelper?.startOutgoingCall(phoneNumber, autoAnswerDelay.toIntOrNull() ?: 0, customTime, duration, selectedSim?.handle, featureFlags, selectedContactName)
                             } else {
                                 telecomHelper?.startIncomingCall(phoneNumber, callDirection, customTime, duration, selectedSim?.handle, featureFlags, selectedContactName)
@@ -391,7 +391,9 @@ fun SetupScreen(
                             if (preferredSimMode == 0) {
                                 selectedSim = null
                             }
-                            onNavigateToCall(phoneNumber)
+                            if (!launchedCallId.isNullOrBlank()) {
+                                onNavigateToCall(launchedCallId)
+                            }
                         } catch (e: Exception) {
                             Toast.makeText(context, "Failed to start call: ${e.message}", Toast.LENGTH_SHORT).show()
                         }
@@ -415,11 +417,16 @@ fun SetupScreen(
                 IntegrationStatusBanner(status = systemStatus, onNavigateToSettings = onNavigateToSettings)
 
                 val currentCallId by CallStateManager.currentCallId.collectAsStateWithLifecycle()
+                val activeCalls by CallStateManager.activeCalls.collectAsStateWithLifecycle()
+                val targetCallId = currentCallId ?: activeCalls.values.firstOrNull {
+                    it.state != android.telecom.Call.STATE_DISCONNECTED &&
+                    it.state != android.telecom.Call.STATE_DISCONNECTING
+                }?.id
 
                 if (isBusy && busyMessage != null) {
                     BusyBanner(
                         message = busyMessage!!,
-                        onClick = { MainActivity.launchInCallActivity(context, currentCallId) }
+                        onClick = { MainActivity.launchInCallActivity(context, targetCallId) }
                     )
                 }
 

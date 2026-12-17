@@ -71,6 +71,25 @@ class CallService : InCallService() {
         // FullScreenIntent on notification delegates activity launch exclusively to SystemUI
         updateNotification(call, isSimulated)
 
+        val state = if (Build.VERSION.SDK_INT >= 31) {
+            details.state
+        } else {
+            @Suppress("DEPRECATION")
+            call.state
+        }
+
+        // Fast-track InCallActivity for real outgoing calls (e.g., external ACTION_CALL / placeCall),
+        // leveraging InCallService's BIND_INCALL_SERVICE BAL exemption while leaving simulated & incoming calls untouched.
+        if (!isSimulated && (state == Call.STATE_CONNECTING || state == Call.STATE_DIALING)) {
+            val resolvedId = CallStateManager.getCallId(call) ?: id
+            try {
+                com.warhuman.alibi.MainActivity.launchInCallActivity(this, resolvedId)
+                Log.d("Alibi_CallService", "Fast-tracked InCallActivity launch for real outgoing call: $resolvedId")
+            } catch (e: Exception) {
+                Log.w("Alibi_CallService", "Fast-track InCallActivity launch failed for $resolvedId; falling back to notification", e)
+            }
+        }
+
         CallStateManager.setAudioHandlers(
             mute = { audioRouteManager.setMuted(it) },
             speaker = { audioRouteManager.setSpeaker(it) },

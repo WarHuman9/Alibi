@@ -401,11 +401,11 @@ class TelecomHelper(private val context: Context) {
         mimicSimHandle: PhoneAccountHandle? = null,
         features: Int = 0,
         callerDisplayName: String? = null
-    ) = withContext(Dispatchers.IO) {
+    ): String? = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             if (telecomManager == null) {
                 Log.e(TAG, "startIncomingCall: Aborted - Telecom hardware absent")
-                return@withContext
+                return@withContext null
             }
 
             val request = SimulatedCallRequest(
@@ -429,11 +429,15 @@ class TelecomHelper(private val context: Context) {
             
             try {
                 telecomManager.addNewIncomingCall(phoneAccountHandle, extras)
+                request.alibiId
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to add incoming call", e)
                 // Cleanup optimistic call on failure
                 CallStateManager.removeCall(request.alibiId)
+                null
             }
+        } else {
+            null
         }
     }
 
@@ -447,10 +451,10 @@ class TelecomHelper(private val context: Context) {
         mimicSimHandle: PhoneAccountHandle? = null,
         features: Int = 0,
         callerDisplayName: String? = null
-    ) = withContext(Dispatchers.IO) {
+    ): String? = withContext(Dispatchers.IO) {
         if (telecomManager == null) {
             Log.e(TAG, "startOutgoingCall: Aborted - Telecom hardware absent")
-            return@withContext
+            return@withContext null
         }
 
         val request = SimulatedCallRequest(
@@ -483,15 +487,18 @@ class TelecomHelper(private val context: Context) {
             if (hasPermission(Manifest.permission.CALL_PHONE)) {
                 Log.d(TAG, "Placing simulated outgoing call via: $SIMULATED_ACCOUNT_ID")
                 telecomManager.placeCall(uri, extras)
+                request.alibiId
             } else {
                 Log.e(TAG, "Missing CALL_PHONE permission for outgoing call")
                 // Cleanup optimistic call on permission failure
                 CallStateManager.removeCall(request.alibiId)
+                null
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to place outgoing call", e)
             // Task 15: Cleanup optimistic call on failure
             CallStateManager.removeCall(request.alibiId)
+            null
         }
     }
 
