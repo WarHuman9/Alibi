@@ -91,7 +91,7 @@ object DeviceProfileDetector {
         return numericMiuiVersion != null && numericMiuiVersion >= HYPER_OS_MIUI_VERSION_FLOOR
     }
 
-    private fun readSystemProperty(key: String): String? {
+    internal fun readSystemProperty(key: String): String? {
         return try {
             val propertyClass = Class.forName("android.os.SystemProperties")
             val getMethod = propertyClass.getMethod("get", String::class.java)

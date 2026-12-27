@@ -22,6 +22,7 @@ import com.warhuman.alibi.telecom.AppPreferences
 import com.warhuman.alibi.ui.MainViewModel
 import com.warhuman.alibi.ui.SystemStatus
 import com.warhuman.alibi.ui.components.DeviceSetupTutorialDialog
+import com.warhuman.alibi.ui.components.rememberSetupStepStatuses
 
 object OnboardingManager {
 
@@ -34,7 +35,9 @@ object OnboardingManager {
         val context = LocalContext.current
         val appPrefs = remember(context) { AppPreferences.getInstance(context) }
         val acknowledgedGuides by appPrefs.acknowledgedSetupGuides.collectAsStateWithLifecycle()
+        val setupStepAttempts by appPrefs.setupStepAttempts.collectAsStateWithLifecycle()
         var activeSetupGuide by remember { mutableStateOf<DeviceSetupGuide?>(null) }
+        val setupStepStatuses = rememberSetupStepStatuses(activeSetupGuide)
 
         val roleLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.StartActivityForResult()
@@ -135,7 +138,12 @@ object OnboardingManager {
         activeSetupGuide?.let { guide ->
             DeviceSetupTutorialDialog(
                 guide = guide,
-                onStepAction = { step -> DeviceCompat.launchStep(context, step) },
+                stepStatuses = setupStepStatuses,
+                stepAttempts = setupStepAttempts,
+                onStepAction = { step ->
+                    appPrefs.recordSetupStepAttempt(step.id)
+                    DeviceCompat.launchStep(context, step)
+                },
                 onDismissRequest = {
                     activeSetupGuide = null
                     appPrefs.acknowledgeSetupGuide(guide.id)

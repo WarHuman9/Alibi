@@ -73,6 +73,71 @@ class AppPreferencesTest {
         assertEquals(expected, fakePrefs.getStringSet("acknowledged_setup_guides", null))
     }
 
+    @Test
+    fun recordSetupStepAttempt_persistsSequentialAndConcurrentCountsAcrossInstances() = runBlocking {
+        val fakePrefs = InMemorySharedPreferences()
+        val appPrefs = AppPreferences.createForTesting(fakeContext(fakePrefs))
+
+        appPrefs.recordSetupStepAttempt("miui_autostart")
+        appPrefs.recordSetupStepAttempt("miui_autostart")
+
+        listOf("miui_other_permissions", "miui_other_permissions", "step:with:colon").map { stepId ->
+            async(Dispatchers.Default) {
+                appPrefs.recordSetupStepAttempt(stepId)
+            }
+        }.awaitAll()
+
+        val expected = mapOf(
+            "miui_autostart" to 2,
+            "miui_other_permissions" to 2,
+            "step:with:colon" to 1
+        )
+        assertEquals(expected, appPrefs.setupStepAttempts.value)
+
+        val expectedEncoded = expected.entries.mapTo(HashSet()) { (id, count) -> "$id:$count" }
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (fakePrefs.getStringSet("setup_step_attempts", null) == expectedEncoded) {
+                break
+            }
+            Thread.sleep(10L)
+        }
+        assertEquals(expectedEncoded, fakePrefs.getStringSet("setup_step_attempts", null))
+
+        val reloaded = AppPreferences.createForTesting(fakeContext(fakePrefs))
+        assertEquals(expected, reloaded.setupStepAttempts.value)
+    }
+
+    @Test
+    fun loadSetupStepAttempts_ignoresMalformedEntriesAndKeepsMaxForDuplicateIds() {
+        val fakePrefs = InMemorySharedPreferences(
+            initialValues = mapOf(
+                "setup_step_attempts" to setOf(
+                    "missing_separator",
+                    ":3",
+                    "empty_count:",
+                    "non_numeric:abc",
+                    "zero_count:0",
+                    "negative_count:-2",
+                    "miui_autostart:1",
+                    "miui_autostart:4",
+                    "miui_autostart:2",
+                    "step:with:colon:1",
+                    "step:with:colon:3"
+                )
+            )
+        )
+
+        val appPrefs = AppPreferences.createForTesting(fakeContext(fakePrefs))
+        assertEquals(
+            mapOf(
+                "miui_autostart" to 4,
+                "step:with:colon" to 3
+            ),
+            appPrefs.setupStepAttempts.value
+        )
+    }
+
     private fun fakeContext(prefs: SharedPreferences): Context {
         return object : ContextWrapper(null) {
             override fun getApplicationContext(): Context = this

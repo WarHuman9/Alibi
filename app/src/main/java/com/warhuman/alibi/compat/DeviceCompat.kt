@@ -1,8 +1,12 @@
 package com.warhuman.alibi.compat
 
+import android.app.ActivityManager
+import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
+import android.provider.Settings
+import android.util.Log
 import android.view.WindowManager
 import com.warhuman.alibi.compat.detection.DeviceProfileDetector
 import com.warhuman.alibi.compat.intent.SafeSettingsLauncher
@@ -10,8 +14,14 @@ import com.warhuman.alibi.compat.model.DeviceCapabilities
 import com.warhuman.alibi.compat.model.DeviceProfile
 import com.warhuman.alibi.compat.model.DeviceSetupGuide
 import com.warhuman.alibi.compat.model.DeviceSetupStep
+import com.warhuman.alibi.compat.model.StepVerificationSignals
+import com.warhuman.alibi.compat.model.StepVerificationState
+import com.warhuman.alibi.compat.model.WindowBlurInfo
+import com.warhuman.alibi.compat.model.WindowBlurSignals
+import com.warhuman.alibi.compat.model.WindowBlurStatus
 import com.warhuman.alibi.compat.oem.OemHandlerRegistry
 import com.warhuman.alibi.compat.oem.SetupContext
+import com.warhuman.alibi.util.RoleHelper
 
 /**
  * Top-level facade managing OEM detection, shared UI/onboarding capabilities,
@@ -19,8 +29,21 @@ import com.warhuman.alibi.compat.oem.SetupContext
  */
 object DeviceCompat {
 
+    private const val TAG = "DeviceCompat"
+    private const val SETTING_DISABLE_WINDOW_BLURS = "disable_window_blurs"
+    private const val PROP_SUPPORTS_BACKGROUND_BLUR = "ro.surface_flinger.supports_background_blur"
+
     @Volatile
     private var cachedProfile: DeviceProfile? = null
+
+    @Volatile
+    private var hasLoggedBlurDiagnostics = false
+
+    @Volatile
+    private var hasReadFirmwareBlurProp = false
+
+    @Volatile
+    private var cachedFirmwareBlurProp: String? = null
 
     fun profile(context: Context? = null): DeviceProfile {
         cachedProfile?.let { return it }
@@ -33,7 +56,34 @@ object DeviceCompat {
 
     fun capabilities(context: Context? = null): DeviceCapabilities {
         val current = profile(context)
-        return capabilitiesFor(current, isCrossWindowBlurEnabled(context))
+        val signals = readWindowBlurSignals(context, current.apiLevel)
+        val status = DeviceCapabilities.resolveWindowBlurStatus(signals)
+        logBlurDiagnosticsIfUnavailable(current, signals, status)
+        return DeviceCapabilities(
+            windowBlurStatus = status,
+            supportsVariableFontVariation = signals.apiLevel >= Build.VERSION_CODES.O,
+            supportsDynamicColor = signals.apiLevel >= Build.VERSION_CODES.S
+        )
+    }
+
+    fun windowBlurInfo(
+        context: Context? = null,
+        isCrossWindowBlurEnabledOverride: Boolean? = null
+    ): WindowBlurInfo {
+        val current = profile(context)
+        val signals = readWindowBlurSignals(context, current.apiLevel, isCrossWindowBlurEnabledOverride)
+        val status = DeviceCapabilities.resolveWindowBlurStatus(signals)
+        logBlurDiagnosticsIfUnavailable(current, signals, status)
+        return WindowBlurInfo(
+            status = status,
+            isPowerSaveMode = signals.isPowerSaveMode
+        )
+    }
+
+    fun getBlurUnavailableNotice(context: Context, blurInfo: WindowBlurInfo? = null): String? {
+        val current = profile(context)
+        val resolvedInfo = blurInfo ?: windowBlurInfo(context)
+        return OemHandlerRegistry.getBlurUnavailableNotice(current, resolvedInfo)
     }
 
     fun capabilitiesFor(
@@ -50,6 +100,15 @@ object DeviceCompat {
         val currentProfile = profile(context)
         val resolvedContext = setupContext ?: buildSetupContext(context)
         return OemHandlerRegistry.getSetupGuide(currentProfile, resolvedContext)
+    }
+
+    fun getStepStatuses(
+        context: Context,
+        guide: DeviceSetupGuide
+    ): Map<String, StepVerificationState> {
+        val currentProfile = profile(context)
+        val signals = readStepVerificationSignals(context)
+        return OemHandlerRegistry.getStepStatuses(currentProfile, guide, signals)
     }
 
     fun launchStep(context: Context, step: DeviceSetupStep) {
@@ -70,7 +129,33 @@ object DeviceCompat {
     }
 
     private fun buildSetupContext(context: Context): SetupContext {
-        val isIgnoringBattery = try {
+        return SetupContext(isIgnoringBatteryOptimizations = readIsIgnoringBatteryOptimizations(context))
+    }
+
+    private fun readStepVerificationSignals(context: Context): StepVerificationSignals {
+        val isIgnoringBattery = readIsIgnoringBatteryOptimizations(context)
+        val areNotificationsEnabled = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                notificationManager?.areNotificationsEnabled() ?: true
+            } else {
+                true
+            }
+        } catch (_: Exception) {
+            true
+        }
+        val isDefaultDialer = RoleHelper.isDialerRoleHeld(context)
+        val isBackgroundRestricted = readIsBackgroundRestricted(context)
+        return StepVerificationSignals(
+            isIgnoringBatteryOptimizations = isIgnoringBattery,
+            areNotificationsEnabled = areNotificationsEnabled,
+            isDefaultDialer = isDefaultDialer,
+            isBackgroundRestricted = isBackgroundRestricted
+        )
+    }
+
+    private fun readIsIgnoringBatteryOptimizations(context: Context): Boolean {
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: true
@@ -80,16 +165,88 @@ object DeviceCompat {
         } catch (_: Exception) {
             true
         }
-        return SetupContext(isIgnoringBatteryOptimizations = isIgnoringBattery)
     }
 
-    private fun isCrossWindowBlurEnabled(context: Context?): Boolean {
-        if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+    private fun readIsBackgroundRestricted(context: Context): Boolean {
         return try {
-            val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-            windowManager?.isCrossWindowBlurEnabled ?: true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                activityManager?.isBackgroundRestricted ?: false
+            } else {
+                false
+            }
         } catch (_: Exception) {
-            true
+            false
+        }
+    }
+
+    private fun readWindowBlurSignals(
+        context: Context?,
+        apiLevel: Int,
+        isCrossWindowBlurEnabledOverride: Boolean? = null
+    ): WindowBlurSignals {
+        if (context == null || apiLevel < Build.VERSION_CODES.S) {
+            return WindowBlurSignals(apiLevel = apiLevel)
+        }
+        val isCrossWindowBlurEnabled = isCrossWindowBlurEnabledOverride ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+                windowManager?.isCrossWindowBlurEnabled ?: true
+            } catch (_: Exception) {
+                true
+            }
+        } else {
+            false
+        }
+        if (isCrossWindowBlurEnabled) {
+            return WindowBlurSignals(apiLevel = apiLevel, isCrossWindowBlurEnabled = true)
+        }
+        val isPowerSaveMode = try {
+            val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            powerManager?.isPowerSaveMode ?: false
+        } catch (_: Exception) {
+            false
+        }
+        val disableWindowBlursSetting = try {
+            Settings.Global.getInt(context.contentResolver, SETTING_DISABLE_WINDOW_BLURS)
+        } catch (_: Exception) {
+            null
+        }
+        val firmwareSupportsBlurProp = if (hasReadFirmwareBlurProp) {
+            cachedFirmwareBlurProp
+        } else {
+            DeviceProfileDetector.readSystemProperty(PROP_SUPPORTS_BACKGROUND_BLUR).also {
+                cachedFirmwareBlurProp = it
+                hasReadFirmwareBlurProp = true
+            }
+        }
+
+        return WindowBlurSignals(
+            apiLevel = apiLevel,
+            isCrossWindowBlurEnabled = isCrossWindowBlurEnabled,
+            isPowerSaveMode = isPowerSaveMode,
+            disableWindowBlursSetting = disableWindowBlursSetting,
+            firmwareSupportsBlurProp = firmwareSupportsBlurProp
+        )
+    }
+
+    private fun logBlurDiagnosticsIfUnavailable(
+        profile: DeviceProfile,
+        signals: WindowBlurSignals,
+        status: WindowBlurStatus
+    ) {
+        if (status == WindowBlurStatus.AVAILABLE || hasLoggedBlurDiagnostics) return
+        hasLoggedBlurDiagnostics = true
+        try {
+            Log.d(
+                TAG,
+                "Window blur unavailable: skin=${profile.oemSkin}, model=${profile.model}, api=${signals.apiLevel}, " +
+                    "status=$status, crossWindowBlur=${signals.isCrossWindowBlurEnabled}, " +
+                    "powerSave=${signals.isPowerSaveMode}, disableWindowBlurs=${signals.disableWindowBlursSetting}, " +
+                    "supportsBackgroundBlurProp=${signals.firmwareSupportsBlurProp}"
+            )
+        } catch (_: Exception) {
+            // Safe no-op in JVM tests without Android logging.
         }
     }
 }

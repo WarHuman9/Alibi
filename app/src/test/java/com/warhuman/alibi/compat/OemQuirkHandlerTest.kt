@@ -3,6 +3,10 @@ package com.warhuman.alibi.compat
 import com.warhuman.alibi.compat.model.DeviceProfile
 import com.warhuman.alibi.compat.model.OemSkin
 import com.warhuman.alibi.compat.model.SetupAction
+import com.warhuman.alibi.compat.model.StepVerificationSignals
+import com.warhuman.alibi.compat.model.StepVerificationState
+import com.warhuman.alibi.compat.model.WindowBlurInfo
+import com.warhuman.alibi.compat.model.WindowBlurStatus
 import com.warhuman.alibi.compat.oem.OemHandlerRegistry
 import com.warhuman.alibi.compat.oem.OneUiOemHandler
 import com.warhuman.alibi.compat.oem.SetupContext
@@ -113,5 +117,116 @@ class OemQuirkHandlerTest {
         )
         assertNotNull(unrestrictedGuide)
         assertFalse(unrestrictedGuide!!.showDuringOnboarding)
+    }
+
+    @Test
+    fun blurUnavailableNotice_variesByStatusAndOem() {
+        val stock34 = DeviceProfile(OemSkin.STOCK_OR_AOSP, apiLevel = 34, manufacturer = "Google", brand = "google", model = "Pixel 8")
+        val stock30 = DeviceProfile(OemSkin.STOCK_OR_AOSP, apiLevel = 30, manufacturer = "Google", brand = "google", model = "Pixel 4")
+        val oneUi34 = DeviceProfile(OemSkin.ONE_UI, apiLevel = 34, manufacturer = "samsung", brand = "samsung", model = "SM-M346B")
+        val miui31 = DeviceProfile(OemSkin.MIUI, apiLevel = 31, manufacturer = "Xiaomi", brand = "Redmi", model = "Redmi Note 11")
+        val hyperOs34 = DeviceProfile(OemSkin.HYPER_OS, apiLevel = 34, manufacturer = "Xiaomi", brand = "Xiaomi", model = "Xiaomi 14")
+
+        assertNull(OemHandlerRegistry.getBlurUnavailableNotice(stock34, WindowBlurInfo(WindowBlurStatus.AVAILABLE)))
+
+        val legacyNotice = OemHandlerRegistry.getBlurUnavailableNotice(stock30, WindowBlurInfo(WindowBlurStatus.UNSUPPORTED_BY_FIRMWARE))
+        assertTrue(legacyNotice!!.contains("Android 11 and below"))
+
+        val firmwareNotice = OemHandlerRegistry.getBlurUnavailableNotice(oneUi34, WindowBlurInfo(WindowBlurStatus.UNSUPPORTED_BY_FIRMWARE))
+        assertTrue(firmwareNotice!!.contains("firmware"))
+
+        val powerSaveNotice = OemHandlerRegistry.getBlurUnavailableNotice(oneUi34, WindowBlurInfo(WindowBlurStatus.DISABLED_BY_SETTINGS, isPowerSaveMode = true))
+        assertTrue(powerSaveNotice!!.contains("Power saving"))
+
+        val oneUiSettingsNotice = OemHandlerRegistry.getBlurUnavailableNotice(oneUi34, WindowBlurInfo(WindowBlurStatus.DISABLED_BY_SETTINGS, isPowerSaveMode = false))
+        assertTrue(oneUiSettingsNotice!!.contains("Reduce transparency and blur"))
+
+        val miuiNotice = OemHandlerRegistry.getBlurUnavailableNotice(miui31, WindowBlurInfo(WindowBlurStatus.DISABLED_BY_SETTINGS, isPowerSaveMode = false))
+        assertTrue(miuiNotice!!.contains("MIUI"))
+
+        val hyperOsNotice = OemHandlerRegistry.getBlurUnavailableNotice(hyperOs34, WindowBlurInfo(WindowBlurStatus.DISABLED_BY_SETTINGS, isPowerSaveMode = false))
+        assertTrue(hyperOsNotice!!.contains("HyperOS"))
+
+        val unknownNotice = OemHandlerRegistry.getBlurUnavailableNotice(oneUi34, WindowBlurInfo(WindowBlurStatus.UNKNOWN_DISABLED))
+        assertTrue(unknownNotice!!.contains("unsupported by firmware or disabled in system settings"))
+    }
+
+    @Test
+    fun getStepStatuses_oneUiVerifiesBatteryOptimization() {
+        val profile = DeviceProfile(OemSkin.ONE_UI, apiLevel = 30, manufacturer = "samsung", brand = "samsung", model = "Galaxy S10")
+        val guide = OemHandlerRegistry.getSetupGuide(profile, SetupContext(isIgnoringBatteryOptimizations = false))!!
+
+        val unexemptedNotRestricted = OemHandlerRegistry.getStepStatuses(
+            profile,
+            guide,
+            StepVerificationSignals(
+                isIgnoringBatteryOptimizations = false,
+                isDefaultDialer = false,
+                isBackgroundRestricted = false
+            )
+        )
+        assertEquals(StepVerificationState.ActionRequired, unexemptedNotRestricted["oneui_unrestricted_battery"])
+        assertEquals(StepVerificationState.Unverifiable, unexemptedNotRestricted["oneui_sleeping_apps"])
+
+        val restricted = OemHandlerRegistry.getStepStatuses(
+            profile,
+            guide,
+            StepVerificationSignals(
+                isIgnoringBatteryOptimizations = false,
+                isDefaultDialer = true,
+                isBackgroundRestricted = true
+            )
+        )
+        assertEquals(StepVerificationState.ActionRequired, restricted["oneui_unrestricted_battery"])
+        assertEquals(StepVerificationState.ActionRequired, restricted["oneui_sleeping_apps"])
+
+        val defaultDialer = OemHandlerRegistry.getStepStatuses(
+            profile,
+            guide,
+            StepVerificationSignals(
+                isIgnoringBatteryOptimizations = false,
+                isDefaultDialer = true,
+                isBackgroundRestricted = false
+            )
+        )
+        assertEquals(StepVerificationState.VerifiedDone, defaultDialer["oneui_unrestricted_battery"])
+        assertEquals(StepVerificationState.Unverifiable, defaultDialer["oneui_sleeping_apps"])
+
+        val unrestricted = OemHandlerRegistry.getStepStatuses(
+            profile,
+            guide,
+            StepVerificationSignals(
+                isIgnoringBatteryOptimizations = true,
+                isBackgroundRestricted = false
+            )
+        )
+        assertEquals(StepVerificationState.VerifiedDone, unrestricted["oneui_unrestricted_battery"])
+        assertEquals(StepVerificationState.Unverifiable, unrestricted["oneui_sleeping_apps"])
+    }
+
+    @Test
+    fun getStepStatuses_xiaomiNeverReportsFalseVerifiedDone() {
+        val profile = DeviceProfile(OemSkin.MIUI, apiLevel = 29, manufacturer = "Xiaomi", brand = "Redmi", model = "Redmi Note 9")
+        val guide = OemHandlerRegistry.getSetupGuide(profile, SetupContext())!!
+
+        val restricted = OemHandlerRegistry.getStepStatuses(
+            profile,
+            guide,
+            StepVerificationSignals(isIgnoringBatteryOptimizations = false, areNotificationsEnabled = false)
+        )
+        assertEquals(StepVerificationState.Unverifiable, restricted["miui_autostart"])
+        assertEquals(StepVerificationState.Unverifiable, restricted["miui_other_permissions"])
+        assertEquals(StepVerificationState.ActionRequired, restricted["miui_battery_saver"])
+        assertEquals(StepVerificationState.ActionRequired, restricted["miui_lockscreen_notifications"])
+
+        val exempted = OemHandlerRegistry.getStepStatuses(
+            profile,
+            guide,
+            StepVerificationSignals(isIgnoringBatteryOptimizations = true, areNotificationsEnabled = true)
+        )
+        assertEquals(StepVerificationState.Unverifiable, exempted["miui_autostart"])
+        assertEquals(StepVerificationState.Unverifiable, exempted["miui_other_permissions"])
+        assertEquals(StepVerificationState.Unverifiable, exempted["miui_battery_saver"])
+        assertEquals(StepVerificationState.Unverifiable, exempted["miui_lockscreen_notifications"])
     }
 }
