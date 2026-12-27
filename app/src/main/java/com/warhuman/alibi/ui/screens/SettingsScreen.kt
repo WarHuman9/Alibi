@@ -1,5 +1,7 @@
 package com.warhuman.alibi.ui.screens
 
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,9 +20,16 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.util.function.Consumer
 import com.warhuman.alibi.MainActivity
 import com.warhuman.alibi.compat.DeviceCompat
+import com.warhuman.alibi.compat.model.DeviceCapabilities
+import com.warhuman.alibi.compat.model.OemSkin
 import com.warhuman.alibi.telecom.AppPreferences
 import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.ui.components.CallStyleInfoSubtext
@@ -44,6 +53,56 @@ fun SettingsScreen(
     val acknowledgedGuides by appPrefs.acknowledgedSetupGuides.collectAsStateWithLifecycle()
     val deviceSetupGuide = remember(context, isInspectionMode) {
         if (!isInspectionMode) DeviceCompat.getSetupGuide(context) else null
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var supportsWindowBlur by remember(context, isInspectionMode) {
+        mutableStateOf(
+            if (!isInspectionMode) DeviceCompat.capabilities(context).supportsWindowBlur
+            else DeviceCapabilities.from().supportsWindowBlur
+        )
+    }
+    DisposableEffect(context, lifecycleOwner, isInspectionMode) {
+        if (isInspectionMode) return@DisposableEffect onDispose {}
+        val windowManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(WindowManager::class.java)
+        } else {
+            null
+        }
+        val blurListener = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Consumer<Boolean> { enabled -> supportsWindowBlur = enabled }
+        } else {
+            null
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                supportsWindowBlur = DeviceCompat.capabilities(context).supportsWindowBlur
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && windowManager != null && blurListener != null) {
+            try {
+                windowManager.addCrossWindowBlurEnabledListener(
+                    ContextCompat.getMainExecutor(context),
+                    blurListener
+                )
+            } catch (_: Exception) {
+                // Retain the value computed by DeviceCompat.capabilities(context).
+            }
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && windowManager != null && blurListener != null) {
+                try {
+                    windowManager.removeCrossWindowBlurEnabledListener(blurListener)
+                } catch (_: Exception) {
+                    // Ignore if listener registration failed or service is unavailable.
+                }
+            }
+        }
+    }
+    val oemSkin = remember(context, isInspectionMode) {
+        if (!isInspectionMode) DeviceCompat.profile(context).oemSkin
+        else OemSkin.STOCK_OR_AOSP
     }
     var showFsiTutorial by remember { mutableStateOf(false) }
     var showDeviceSetupTutorial by remember { mutableStateOf(false) }
@@ -307,7 +366,10 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text("Active Call Screen Visual Style", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            CallStyleInfoSubtext()
+            CallStyleInfoSubtext(
+                supportsWindowBlur = supportsWindowBlur,
+                oemSkin = oemSkin
+            )
             Spacer(modifier = Modifier.height(4.dp))
             CallStyleSelectionRow(
                 selectedStyle = callScreenStyle,

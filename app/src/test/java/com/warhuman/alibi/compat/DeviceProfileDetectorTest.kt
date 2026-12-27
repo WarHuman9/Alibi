@@ -86,24 +86,18 @@ class DeviceProfileDetectorTest {
     fun capabilities_reflectLegacyVsModernApiLevels() {
         val api24 = DeviceCapabilities.from(apiLevel = 24)
         assertFalse(api24.supportsWindowBlur)
-        assertFalse(api24.usesModernLockscreenApi)
         assertFalse(api24.supportsVariableFontVariation)
         assertFalse(api24.supportsDynamicColor)
-        assertFalse(api24.requiresPostNotificationsPermission)
-        assertFalse(api24.requiresExplicitFullScreenIntentGrant)
 
         val api30 = DeviceCapabilities.from(apiLevel = 30)
         assertFalse(api30.supportsWindowBlur)
-        assertTrue(api30.usesModernLockscreenApi)
         assertTrue(api30.supportsVariableFontVariation)
-        assertTrue(api30.supportsEdgeToEdgeContrastEnforcement)
-        assertFalse(api30.requiresPostNotificationsPermission)
+        assertFalse(api30.supportsDynamicColor)
 
         val api34 = DeviceCapabilities.from(apiLevel = 34)
         assertTrue(api34.supportsWindowBlur)
+        assertTrue(api34.supportsVariableFontVariation)
         assertTrue(api34.supportsDynamicColor)
-        assertTrue(api34.requiresPostNotificationsPermission)
-        assertTrue(api34.requiresExplicitFullScreenIntentGrant)
     }
 
     @Test

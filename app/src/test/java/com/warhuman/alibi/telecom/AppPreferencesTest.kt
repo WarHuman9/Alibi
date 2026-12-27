@@ -28,10 +28,11 @@ class AppPreferencesTest {
         )
         val appPrefs = AppPreferences.createForTesting(fakeContext(fakePrefs))
 
-        assertTrue(appPrefs.isSetupGuideAcknowledged(XiaomiOemHandler.GUIDE_ID))
-        assertEquals(setOf(XiaomiOemHandler.GUIDE_ID), appPrefs.acknowledgedSetupGuides.value)
+        assertTrue(appPrefs.isSetupGuideAcknowledged(XiaomiOemHandler.LEGACY_GUIDE_ID))
+        assertFalse(appPrefs.isSetupGuideAcknowledged(XiaomiOemHandler.GUIDE_ID))
+        assertEquals(setOf(XiaomiOemHandler.LEGACY_GUIDE_ID), appPrefs.acknowledgedSetupGuides.value)
         assertEquals(
-            setOf(XiaomiOemHandler.GUIDE_ID),
+            setOf(XiaomiOemHandler.LEGACY_GUIDE_ID),
             fakePrefs.getStringSet("acknowledged_setup_guides", null)
         )
         assertFalse(fakePrefs.contains("miui_tutorial_acknowledged"))
@@ -58,7 +59,7 @@ class AppPreferencesTest {
             }
         }.awaitAll()
 
-        val expected = (guideIds + XiaomiOemHandler.GUIDE_ID).toSet()
+        val expected = (guideIds + XiaomiOemHandler.LEGACY_GUIDE_ID).toSet()
         assertEquals(expected, appPrefs.acknowledgedSetupGuides.value)
 
         // Wait briefly for IO persistence coroutines to finish and verify no stale overwrite occurred.
