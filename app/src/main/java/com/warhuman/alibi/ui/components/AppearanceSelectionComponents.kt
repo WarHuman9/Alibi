@@ -1,5 +1,6 @@
 package com.warhuman.alibi.ui.components
 
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.warhuman.alibi.compat.model.OemSkin
 import com.warhuman.alibi.ui.theme.AlibiTheme
 
 @Composable
@@ -134,27 +136,61 @@ fun ThemeSelectionCard(
 }
 
 @Composable
-fun CallStyleInfoSubtext() {
-    Row(
+fun CallStyleInfoSubtext(
+    supportsWindowBlur: Boolean = true,
+    oemSkin: OemSkin = OemSkin.STOCK_OR_AOSP,
+    apiLevel: Int = Build.VERSION.SDK_INT
+) {
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.Top
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Info,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier
-                .padding(top = 1.dp)
-                .size(14.dp)
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-            text = "Some visual styles adapt dynamically to the active App Theme.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-        )
+        Row(verticalAlignment = Alignment.Top) {
+            Icon(
+                imageVector = Icons.Rounded.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "Some visual styles adapt dynamically to the active App Theme.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+            )
+        }
+
+        if (!supportsWindowBlur) {
+            val blurNotice = if (apiLevel < Build.VERSION_CODES.S) {
+                "Window blur is not supported on Android 11 and below. Transparent style falls back to a solid gradient."
+            } else {
+                when (oemSkin) {
+                    OemSkin.HYPER_OS -> "Window blur is disabled or unsupported on this HyperOS device (check Battery Saver or Developer Options). Transparent style falls back to a solid gradient."
+                    OemSkin.MIUI -> "Window blur is disabled or unsupported on this MIUI device (check Battery Saver or Developer Options). Transparent style falls back to a solid gradient."
+                    else -> "Window blur is unavailable on this device. Transparent style falls back to a solid gradient."
+                }
+            }
+            Row(verticalAlignment = Alignment.Top) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier
+                        .padding(top = 1.dp)
+                        .size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = blurNotice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
@@ -330,6 +366,19 @@ fun AppearanceSelectionComponentsPreview() {
             CallStyleInfoSubtext()
             Spacer(modifier = Modifier.height(8.dp))
             CallStyleSelectionRow(selectedStyle = 0, currentThemeMode = 0, onStyleSelected = {})
+        }
+    }
+}
+
+@Preview(showBackground = true, name = "Call Style Blur Notice (HyperOS)")
+@Composable
+fun CallStyleBlurNoticeHyperOsPreview() {
+    AlibiTheme {
+        Surface(modifier = Modifier.padding(16.dp)) {
+            CallStyleInfoSubtext(
+                supportsWindowBlur = false,
+                oemSkin = OemSkin.HYPER_OS
+            )
         }
     }
 }

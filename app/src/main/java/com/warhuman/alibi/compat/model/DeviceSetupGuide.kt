@@ -12,6 +12,14 @@ sealed interface SetupAction {
         val className: String,
         val packageExtraKey: String? = null
     ) : SetupAction
+    data class ActionIntent(
+        val action: String,
+        val packageName: String? = null,
+        val packageExtraKey: String? = null
+    ) : SetupAction
+    data class OrderedActions(
+        val candidates: List<SetupAction>
+    ) : SetupAction
 }
 
 /**

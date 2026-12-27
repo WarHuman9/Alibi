@@ -128,7 +128,7 @@ class AppPreferences private constructor(context: Context) {
         val legacyMiuiAck = prefs.getBoolean(KEY_LEGACY_MIUI_TUTORIAL_ACKNOWLEDGED, false)
         if (!legacyMiuiAck) return stored
 
-        val migrated = stored + XiaomiOemHandler.GUIDE_ID
+        val migrated = stored + XiaomiOemHandler.LEGACY_GUIDE_ID
         prefs.edit {
             putStringSet(KEY_ACKNOWLEDGED_SETUP_GUIDES, HashSet(migrated))
             remove(KEY_LEGACY_MIUI_TUTORIAL_ACKNOWLEDGED)

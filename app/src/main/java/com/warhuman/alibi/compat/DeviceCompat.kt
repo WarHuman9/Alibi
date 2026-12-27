@@ -22,11 +22,7 @@ object DeviceCompat {
     @Volatile
     private var cachedProfile: DeviceProfile? = null
 
-    @Volatile
-    private var profileOverride: DeviceProfile? = null
-
     fun profile(context: Context? = null): DeviceProfile {
-        profileOverride?.let { return it }
         cachedProfile?.let { return it }
         val detected = DeviceProfileDetector.detectFromSystem(context)
         if (context != null) {
@@ -46,7 +42,6 @@ object DeviceCompat {
     ): DeviceCapabilities {
         return DeviceCapabilities.from(
             apiLevel = profile.apiLevel,
-            oemSkin = profile.oemSkin,
             isCrossWindowBlurEnabled = isCrossWindowBlurEnabled
         )
     }
@@ -65,13 +60,13 @@ object DeviceCompat {
         SafeSettingsLauncher.openAppDetails(context)
     }
 
-    fun openNotificationSettings(context: Context) {
-        SafeSettingsLauncher.openNotificationSettings(context)
-    }
-
-    internal fun setProfileOverrideForTesting(profile: DeviceProfile?) {
-        profileOverride = profile
-        cachedProfile = null
+    /**
+     * Centralized cross-device entry point for opening app or channel notification settings.
+     * Retained intentionally to absorb OEM and API-level notification-intent differences
+     * (e.g., per-channel vs. app-level routing); pass [channelId] when targeting a specific channel.
+     */
+    fun openNotificationSettings(context: Context, channelId: String? = null) {
+        SafeSettingsLauncher.openNotificationSettings(context, channelId)
     }
 
     private fun buildSetupContext(context: Context): SetupContext {
