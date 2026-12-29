@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Alibi"
 include(":app")
+include(":device-compat")

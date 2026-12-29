@@ -1,11 +1,14 @@
 package com.warhuman.alibi.compat
 
+import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.NotificationManager
+import android.app.role.RoleManager
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.telecom.TelecomManager
 import android.util.Log
 import android.view.WindowManager
 import com.warhuman.alibi.compat.detection.DeviceProfileDetector
@@ -21,7 +24,6 @@ import com.warhuman.alibi.compat.model.WindowBlurSignals
 import com.warhuman.alibi.compat.model.WindowBlurStatus
 import com.warhuman.alibi.compat.oem.OemHandlerRegistry
 import com.warhuman.alibi.compat.oem.SetupContext
-import com.warhuman.alibi.util.RoleHelper
 
 /**
  * Top-level facade managing OEM detection, shared UI/onboarding capabilities,
@@ -144,7 +146,7 @@ object DeviceCompat {
         } catch (_: Exception) {
             true
         }
-        val isDefaultDialer = RoleHelper.isDialerRoleHeld(context)
+        val isDefaultDialer = isDefaultDialer(context)
         val isBackgroundRestricted = readIsBackgroundRestricted(context)
         return StepVerificationSignals(
             isIgnoringBatteryOptimizations = isIgnoringBattery,
@@ -152,6 +154,49 @@ object DeviceCompat {
             isDefaultDialer = isDefaultDialer,
             isBackgroundRestricted = isBackgroundRestricted
         )
+    }
+
+    fun isDefaultDialer(context: Context): Boolean = isDefaultDialer(context, Build.VERSION.SDK_INT)
+
+    @SuppressLint("NewApi")
+    internal fun isDefaultDialer(
+        context: Context,
+        apiLevel: Int
+    ): Boolean {
+        return isDefaultDialer(
+            apiLevel = apiLevel,
+            isDialerRoleHeld = {
+                if (apiLevel >= Build.VERSION_CODES.Q) {
+                    val roleManager = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
+                    roleManager?.isRoleHeld(RoleManager.ROLE_DIALER)
+                } else {
+                    null
+                }
+            },
+            defaultDialerPackage = {
+                val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+                telecomManager?.defaultDialerPackage
+            },
+            packageName = { context.packageName }
+        )
+    }
+
+    internal fun isDefaultDialer(
+        apiLevel: Int,
+        isDialerRoleHeld: () -> Boolean?,
+        defaultDialerPackage: () -> String?,
+        packageName: () -> String?
+    ): Boolean {
+        return try {
+            if (apiLevel >= Build.VERSION_CODES.Q) {
+                isDialerRoleHeld() ?: false
+            } else {
+                val defaultDialer = defaultDialerPackage()
+                defaultDialer != null && packageName() == defaultDialer
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun readIsIgnoringBatteryOptimizations(context: Context): Boolean {

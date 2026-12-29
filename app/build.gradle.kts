@@ -63,6 +63,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":device-compat"))
     implementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
