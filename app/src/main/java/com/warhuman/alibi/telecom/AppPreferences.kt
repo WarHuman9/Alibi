@@ -3,7 +3,6 @@ package com.warhuman.alibi.telecom
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
-import com.warhuman.alibi.compat.oem.XiaomiOemHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -163,16 +162,7 @@ class AppPreferences private constructor(context: Context) {
     }
 
     private fun loadAcknowledgedSetupGuides(): Set<String> {
-        val stored = prefs.getStringSet(KEY_ACKNOWLEDGED_SETUP_GUIDES, null)?.toSet() ?: emptySet()
-        val legacyMiuiAck = prefs.getBoolean(KEY_LEGACY_MIUI_TUTORIAL_ACKNOWLEDGED, false)
-        if (!legacyMiuiAck) return stored
-
-        val migrated = stored + XiaomiOemHandler.LEGACY_GUIDE_ID
-        prefs.edit {
-            putStringSet(KEY_ACKNOWLEDGED_SETUP_GUIDES, HashSet(migrated))
-            remove(KEY_LEGACY_MIUI_TUTORIAL_ACKNOWLEDGED)
-        }
-        return migrated
+        return prefs.getStringSet(KEY_ACKNOWLEDGED_SETUP_GUIDES, null)?.toSet() ?: emptySet()
     }
 
     // Consecutive SIM tracking for smart default suggestion
@@ -223,7 +213,6 @@ class AppPreferences private constructor(context: Context) {
         private const val KEY_CONSECUTIVE_SIM_COUNT = "consecutive_sim_count"
         private const val KEY_ACKNOWLEDGED_SETUP_GUIDES = "acknowledged_setup_guides"
         private const val KEY_SETUP_STEP_ATTEMPTS = "setup_step_attempts"
-        private const val KEY_LEGACY_MIUI_TUTORIAL_ACKNOWLEDGED = "miui_tutorial_acknowledged"
 
         @Volatile
         private var INSTANCE: AppPreferences? = null

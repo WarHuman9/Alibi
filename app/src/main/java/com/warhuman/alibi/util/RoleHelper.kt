@@ -1,7 +1,6 @@
 package com.warhuman.alibi.util
 
 import android.app.NotificationManager
-import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -15,20 +14,7 @@ import com.warhuman.alibi.compat.DeviceCompat
  * OEM-specific settings and quirks live in [DeviceCompat].
  */
 object RoleHelper {
-    fun isDialerRoleHeld(context: Context): Boolean {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val roleManager = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
-                roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) ?: false
-            } else {
-                val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
-                val defaultDialer = telecomManager?.defaultDialerPackage
-                defaultDialer != null && (context.packageName == defaultDialer)
-            }
-        } catch (_: Throwable) {
-            false
-        }
-    }
+    fun isDialerRoleHeld(context: Context): Boolean = DeviceCompat.isDefaultDialer(context)
 
     fun canUseFullScreenIntent(context: Context): Boolean {
         return try {

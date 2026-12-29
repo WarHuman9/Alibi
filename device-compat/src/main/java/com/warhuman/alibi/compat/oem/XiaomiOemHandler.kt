@@ -15,9 +15,6 @@ import com.warhuman.alibi.compat.model.WindowBlurStatus
  */
 object XiaomiOemHandler : OemQuirkHandler {
 
-    // Bumped from LEGACY_GUIDE_ID after adding the required Battery Saver step (miui_battery_saver)
-    // so existing MIUI/HyperOS users who dismissed the 3-step guide are prompted again.
-    const val LEGACY_GUIDE_ID = "xiaomi_miui_hyperos"
     const val GUIDE_ID = "xiaomi_miui_hyperos_v2"
     private const val SECURITY_CENTER_PKG = "com.miui.securitycenter"
     private const val EXTRA_PKG_NAME = "extra_pkgname"

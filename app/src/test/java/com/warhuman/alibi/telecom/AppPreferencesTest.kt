@@ -3,8 +3,6 @@ package com.warhuman.alibi.telecom
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
-import com.warhuman.alibi.compat.oem.OneUiOemHandler
-import com.warhuman.alibi.compat.oem.XiaomiOemHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -22,31 +20,14 @@ class AppPreferencesTest {
     }
 
     @Test
-    fun legacyMiuiTutorialAcknowledgement_migratesToSetupGuidesAndRemovesLegacyKey() {
-        val fakePrefs = InMemorySharedPreferences(
-            initialValues = mapOf("miui_tutorial_acknowledged" to true)
-        )
-        val appPrefs = AppPreferences.createForTesting(fakeContext(fakePrefs))
-
-        assertTrue(appPrefs.isSetupGuideAcknowledged(XiaomiOemHandler.LEGACY_GUIDE_ID))
-        assertFalse(appPrefs.isSetupGuideAcknowledged(XiaomiOemHandler.GUIDE_ID))
-        assertEquals(setOf(XiaomiOemHandler.LEGACY_GUIDE_ID), appPrefs.acknowledgedSetupGuides.value)
-        assertEquals(
-            setOf(XiaomiOemHandler.LEGACY_GUIDE_ID),
-            fakePrefs.getStringSet("acknowledged_setup_guides", null)
-        )
-        assertFalse(fakePrefs.contains("miui_tutorial_acknowledged"))
-    }
-
-    @Test
     fun acknowledgeSetupGuide_preservesAllIdsAcrossConcurrentAndSequentialCalls() = runBlocking {
         val fakePrefs = InMemorySharedPreferences(
-            initialValues = mapOf("miui_tutorial_acknowledged" to true)
+            initialValues = mapOf("acknowledged_setup_guides" to setOf("initial_guide"))
         )
         val appPrefs = AppPreferences.createForTesting(fakeContext(fakePrefs))
 
         val guideIds = listOf(
-            OneUiOemHandler.GUIDE_ID,
+            "guide_a",
             "custom_guide_1",
             "custom_guide_2",
             "custom_guide_3",
@@ -59,8 +40,10 @@ class AppPreferencesTest {
             }
         }.awaitAll()
 
-        val expected = (guideIds + XiaomiOemHandler.LEGACY_GUIDE_ID).toSet()
+        val expected = (guideIds + "initial_guide").toSet()
         assertEquals(expected, appPrefs.acknowledgedSetupGuides.value)
+        assertTrue(appPrefs.isSetupGuideAcknowledged("initial_guide"))
+        assertFalse(appPrefs.isSetupGuideAcknowledged("unknown_guide"))
 
         // Wait briefly for IO persistence coroutines to finish and verify no stale overwrite occurred.
         val deadline = System.currentTimeMillis() + 2_000L
