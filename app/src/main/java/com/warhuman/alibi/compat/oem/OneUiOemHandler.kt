@@ -6,6 +6,10 @@ import com.warhuman.alibi.compat.model.DeviceSetupGuide
 import com.warhuman.alibi.compat.model.DeviceSetupStep
 import com.warhuman.alibi.compat.model.OemSkin
 import com.warhuman.alibi.compat.model.SetupAction
+import com.warhuman.alibi.compat.model.StepVerificationSignals
+import com.warhuman.alibi.compat.model.StepVerificationState
+import com.warhuman.alibi.compat.model.WindowBlurInfo
+import com.warhuman.alibi.compat.model.WindowBlurStatus
 
 /**
  * Quirk handler for Samsung OneUI devices.
@@ -46,5 +50,32 @@ object OneUiOemHandler : OemQuirkHandler {
                 )
             )
         )
+    }
+
+    override fun verifyStep(stepId: String, signals: StepVerificationSignals): StepVerificationState {
+        return when (stepId) {
+            "oneui_unrestricted_battery" -> {
+                if (signals.isIgnoringBatteryOptimizations || (signals.isDefaultDialer && !signals.isBackgroundRestricted)) {
+                    StepVerificationState.VerifiedDone
+                } else {
+                    StepVerificationState.ActionRequired
+                }
+            }
+            "oneui_sleeping_apps" -> {
+                if (signals.isBackgroundRestricted) {
+                    StepVerificationState.ActionRequired
+                } else {
+                    StepVerificationState.Unverifiable
+                }
+            }
+            else -> StepVerificationState.Unverifiable
+        }
+    }
+
+    override fun getBlurUnavailableNotice(profile: DeviceProfile, blurInfo: WindowBlurInfo): String? {
+        if (blurInfo.status == WindowBlurStatus.DISABLED_BY_SETTINGS && !blurInfo.isPowerSaveMode) {
+            return "Window blur is turned off in system settings (check Power saving or Accessibility -> Visibility enhancements -> Reduce transparency and blur). Transparent style falls back to a solid gradient."
+        }
+        return super.getBlurUnavailableNotice(profile, blurInfo)
     }
 }

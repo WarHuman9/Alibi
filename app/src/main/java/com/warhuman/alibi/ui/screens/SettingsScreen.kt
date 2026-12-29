@@ -1,6 +1,11 @@
 package com.warhuman.alibi.ui.screens
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
+import android.os.PowerManager
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,8 +33,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.function.Consumer
 import com.warhuman.alibi.MainActivity
 import com.warhuman.alibi.compat.DeviceCompat
-import com.warhuman.alibi.compat.model.DeviceCapabilities
-import com.warhuman.alibi.compat.model.OemSkin
+import com.warhuman.alibi.compat.model.WindowBlurInfo
+import com.warhuman.alibi.compat.model.WindowBlurStatus
 import com.warhuman.alibi.telecom.AppPreferences
 import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.ui.components.CallStyleInfoSubtext
@@ -39,6 +44,7 @@ import com.warhuman.alibi.ui.components.DeviceSetupTutorialDialog
 import com.warhuman.alibi.ui.components.FsiTutorialDialog
 import com.warhuman.alibi.ui.components.SystemStatusDashboard
 import com.warhuman.alibi.ui.components.ThemeSelectionRow
+import com.warhuman.alibi.ui.components.rememberSetupStepStatuses
 import com.warhuman.alibi.ui.theme.AlibiTheme
 import com.warhuman.alibi.util.RoleHelper
 
@@ -51,14 +57,15 @@ fun SettingsScreen(
     val systemStatus = MainActivity.LocalSystemStatus.current
     val appPrefs = remember { AppPreferences.getInstance(context) }
     val acknowledgedGuides by appPrefs.acknowledgedSetupGuides.collectAsStateWithLifecycle()
+    val setupStepAttempts by appPrefs.setupStepAttempts.collectAsStateWithLifecycle()
     val deviceSetupGuide = remember(context, isInspectionMode) {
         if (!isInspectionMode) DeviceCompat.getSetupGuide(context) else null
     }
     val lifecycleOwner = LocalLifecycleOwner.current
-    var supportsWindowBlur by remember(context, isInspectionMode) {
+    var blurInfo by remember(context, isInspectionMode) {
         mutableStateOf(
-            if (!isInspectionMode) DeviceCompat.capabilities(context).supportsWindowBlur
-            else DeviceCapabilities.from().supportsWindowBlur
+            if (!isInspectionMode) DeviceCompat.windowBlurInfo(context)
+            else WindowBlurInfo(WindowBlurStatus.AVAILABLE)
         )
     }
     DisposableEffect(context, lifecycleOwner, isInspectionMode) {
@@ -69,16 +76,48 @@ fun SettingsScreen(
             null
         }
         val blurListener = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Consumer<Boolean> { enabled -> supportsWindowBlur = enabled }
+            Consumer<Boolean> { enabled ->
+                blurInfo = DeviceCompat.windowBlurInfo(
+                    context = context,
+                    isCrossWindowBlurEnabledOverride = enabled
+                )
+            }
         } else {
             null
         }
+        val powerSaveReceiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context, intent: Intent) {
+                if (intent.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
+                    blurInfo = DeviceCompat.windowBlurInfo(context)
+                }
+            }
+        }
+        var skipInitialResume = true
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                supportsWindowBlur = DeviceCompat.capabilities(context).supportsWindowBlur
+                if (skipInitialResume) {
+                    skipInitialResume = false
+                } else {
+                    blurInfo = DeviceCompat.windowBlurInfo(context)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        skipInitialResume = false
+        var isPowerSaveReceiverRegistered = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                ContextCompat.registerReceiver(
+                    context,
+                    powerSaveReceiver,
+                    IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                isPowerSaveReceiverRegistered = true
+            } catch (_: Exception) {
+                // Retain the value computed by DeviceCompat.windowBlurInfo(context).
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && windowManager != null && blurListener != null) {
             try {
                 windowManager.addCrossWindowBlurEnabledListener(
@@ -86,11 +125,18 @@ fun SettingsScreen(
                     blurListener
                 )
             } catch (_: Exception) {
-                // Retain the value computed by DeviceCompat.capabilities(context).
+                // Retain the value computed by DeviceCompat.windowBlurInfo(context).
             }
         }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            if (isPowerSaveReceiverRegistered) {
+                try {
+                    context.unregisterReceiver(powerSaveReceiver)
+                } catch (_: Exception) {
+                    // Ignore if receiver registration failed or was already unregistered.
+                }
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && windowManager != null && blurListener != null) {
                 try {
                     windowManager.removeCrossWindowBlurEnabledListener(blurListener)
@@ -100,12 +146,15 @@ fun SettingsScreen(
             }
         }
     }
-    val oemSkin = remember(context, isInspectionMode) {
-        if (!isInspectionMode) DeviceCompat.profile(context).oemSkin
-        else OemSkin.STOCK_OR_AOSP
+    val blurUnavailableNotice = remember(context, blurInfo, isInspectionMode) {
+        if (!isInspectionMode) DeviceCompat.getBlurUnavailableNotice(context, blurInfo)
+        else null
     }
     var showFsiTutorial by remember { mutableStateOf(false) }
     var showDeviceSetupTutorial by remember { mutableStateOf(false) }
+    val setupStepStatuses = rememberSetupStepStatuses(
+        if (showDeviceSetupTutorial) deviceSetupGuide else null
+    )
 
     if (showFsiTutorial) {
         FsiTutorialDialog(
@@ -119,7 +168,12 @@ fun SettingsScreen(
     if (showDeviceSetupTutorial && deviceSetupGuide != null) {
         DeviceSetupTutorialDialog(
             guide = deviceSetupGuide,
-            onStepAction = { step -> DeviceCompat.launchStep(context, step) },
+            stepStatuses = setupStepStatuses,
+            stepAttempts = setupStepAttempts,
+            onStepAction = { step ->
+                appPrefs.recordSetupStepAttempt(step.id)
+                DeviceCompat.launchStep(context, step)
+            },
             onDismissRequest = {
                 showDeviceSetupTutorial = false
                 appPrefs.acknowledgeSetupGuide(deviceSetupGuide.id)
@@ -366,14 +420,12 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text("Active Call Screen Visual Style", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            CallStyleInfoSubtext(
-                supportsWindowBlur = supportsWindowBlur,
-                oemSkin = oemSkin
-            )
+            CallStyleInfoSubtext(blurUnavailableNotice = blurUnavailableNotice)
             Spacer(modifier = Modifier.height(4.dp))
             CallStyleSelectionRow(
                 selectedStyle = callScreenStyle,
                 currentThemeMode = themeMode,
+                blurStatus = blurInfo.status,
                 onStyleSelected = { appPrefs.setCallScreenStyle(it) }
             )
         }

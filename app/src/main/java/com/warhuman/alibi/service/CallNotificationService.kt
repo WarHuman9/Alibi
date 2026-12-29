@@ -11,9 +11,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
 import android.media.Ringtone
-import android.media.RingtoneManager
 import android.provider.CallLog
 import android.telecom.Call
 import com.warhuman.alibi.service.factory.CallNotificationFactory
@@ -22,6 +20,7 @@ import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.SimulationPhase
 import com.warhuman.alibi.telecom.TelecomConstants
 import com.warhuman.alibi.ui.InCallActivity
+import com.warhuman.alibi.util.NotificationChannelHelper
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -61,7 +60,7 @@ class CallNotificationService : Service() {
         audioHeartbeatManager = AudioHeartbeatManager.getInstance(this)
         notificationFactory = CallNotificationFactory(this)
         
-        createNotificationChannels()
+        NotificationChannelHelper.ensureChannelsCreated(this)
         registerScreenWakeReceiver()
 
         val powerManager = getSystemService(POWER_SERVICE) as PowerManager
@@ -652,58 +651,6 @@ class CallNotificationService : Service() {
         return if (hash == 0) NOTIFICATION_ID else hash
     }
 
-    @SuppressLint("NewApi")
-    private fun createNotificationChannels() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NotificationManager::class.java)
-            
-            // Clean up legacy channels so Android system settings adopt the new channel rules
-            try {
-                manager.deleteNotificationChannel("call_channel")
-                manager.deleteNotificationChannel("call_channel_silent")
-                manager.deleteNotificationChannel("call_channel_incoming_v2")
-            } catch (_: Exception) {}
-
-            // Ongoing & Outgoing Calls Channel (IMPORTANCE_LOW -> Shade only, NO heads-up banner)
-            val ongoingChannel = NotificationChannel(CHANNEL_ID, "Ongoing & Outgoing Calls", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Notifications for ongoing and outgoing calls"
-                setSound(null, null)
-                enableLights(false)
-                enableVibration(false)
-                setShowBadge(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-            manager.createNotificationChannel(ongoingChannel)
-
-            // Incoming Calls Channel (IMPORTANCE_HIGH -> Heads-up alert banner + Ringtone Sound & Vibration)
-            val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            val audioAttributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-
-            val incomingChannel = NotificationChannel(CHANNEL_ID_INCOMING, "Incoming Calls", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Notifications for incoming calls"
-                setSound(ringtoneUri, audioAttributes)
-                enableLights(true)
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 1000, 500, 1000)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-            manager.createNotificationChannel(incomingChannel)
-
-            // Missed Calls Channel (IMPORTANCE_DEFAULT -> Notification Shade)
-            val missedChannel = NotificationChannel(CHANNEL_ID_MISSED, "Missed Calls", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Notifications for missed calls"
-                enableLights(true)
-                enableVibration(true)
-                setShowBadge(true)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-            manager.createNotificationChannel(missedChannel)
-        }
-    }
-
     private fun startDelayedStopCheck() {
         cancelDelayedStop()
         val now = System.currentTimeMillis()
@@ -752,10 +699,10 @@ class CallNotificationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        private const val CHANNEL_ID = "call_channel_ongoing_v2"
-        private const val CHANNEL_ID_INCOMING = "call_channel_incoming_v3"
-        private const val CHANNEL_ID_MISSED = "call_channel_missed_v1"
-        private const val CHANNEL_ID_SILENT = "call_channel_ongoing_v2"
+        private const val CHANNEL_ID = NotificationChannelHelper.CHANNEL_ID_ONGOING
+        private const val CHANNEL_ID_INCOMING = NotificationChannelHelper.CHANNEL_ID_INCOMING
+        private const val CHANNEL_ID_MISSED = NotificationChannelHelper.CHANNEL_ID_MISSED
+        private const val CHANNEL_ID_SILENT = NotificationChannelHelper.CHANNEL_ID_ONGOING
         private const val NOTIFICATION_ID = 101
     }
 }

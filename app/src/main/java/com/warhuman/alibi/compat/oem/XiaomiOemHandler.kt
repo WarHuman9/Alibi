@@ -5,6 +5,10 @@ import com.warhuman.alibi.compat.model.DeviceSetupGuide
 import com.warhuman.alibi.compat.model.DeviceSetupStep
 import com.warhuman.alibi.compat.model.OemSkin
 import com.warhuman.alibi.compat.model.SetupAction
+import com.warhuman.alibi.compat.model.StepVerificationSignals
+import com.warhuman.alibi.compat.model.StepVerificationState
+import com.warhuman.alibi.compat.model.WindowBlurInfo
+import com.warhuman.alibi.compat.model.WindowBlurStatus
 
 /**
  * Quirk handler for Xiaomi, Redmi, and Poco devices running MIUI or HyperOS.
@@ -88,5 +92,37 @@ object XiaomiOemHandler : OemQuirkHandler {
                 )
             )
         )
+    }
+
+    override fun verifyStep(stepId: String, signals: StepVerificationSignals): StepVerificationState {
+        return when (stepId) {
+            "miui_battery_saver" -> {
+                // Only flag ActionRequired when AOSP exemption is missing; MIUI's own Battery Saver
+                // toggle cannot be verified via public APIs, so never report a false VerifiedDone.
+                if (!signals.isIgnoringBatteryOptimizations) {
+                    StepVerificationState.ActionRequired
+                } else {
+                    StepVerificationState.Unverifiable
+                }
+            }
+            "miui_lockscreen_notifications" -> {
+                // Only flag ActionRequired when app notifications are disabled; MIUI's "Show content"
+                // lockscreen toggle is not exposed via public APIs.
+                if (!signals.areNotificationsEnabled) {
+                    StepVerificationState.ActionRequired
+                } else {
+                    StepVerificationState.Unverifiable
+                }
+            }
+            else -> StepVerificationState.Unverifiable
+        }
+    }
+
+    override fun getBlurUnavailableNotice(profile: DeviceProfile, blurInfo: WindowBlurInfo): String? {
+        if (blurInfo.status == WindowBlurStatus.DISABLED_BY_SETTINGS && !blurInfo.isPowerSaveMode) {
+            val skinLabel = if (profile.oemSkin == OemSkin.HYPER_OS) "HyperOS" else "MIUI"
+            return "Window blur is turned off in $skinLabel settings (check Battery Saver or Developer Options -> Allow window-level blurs). Transparent style falls back to a solid gradient."
+        }
+        return super.getBlurUnavailableNotice(profile, blurInfo)
     }
 }

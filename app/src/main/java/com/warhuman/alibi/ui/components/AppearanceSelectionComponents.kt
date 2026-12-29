@@ -1,6 +1,5 @@
 package com.warhuman.alibi.ui.components
 
-import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Call
@@ -21,15 +21,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.warhuman.alibi.compat.model.OemSkin
+import androidx.compose.ui.unit.sp
+import com.warhuman.alibi.compat.model.WindowBlurStatus
 import com.warhuman.alibi.ui.theme.AlibiTheme
 
 @Composable
@@ -137,9 +140,7 @@ fun ThemeSelectionCard(
 
 @Composable
 fun CallStyleInfoSubtext(
-    supportsWindowBlur: Boolean = true,
-    oemSkin: OemSkin = OemSkin.STOCK_OR_AOSP,
-    apiLevel: Int = Build.VERSION.SDK_INT
+    blurUnavailableNotice: String? = null
 ) {
     Column(
         modifier = Modifier
@@ -164,16 +165,7 @@ fun CallStyleInfoSubtext(
             )
         }
 
-        if (!supportsWindowBlur) {
-            val blurNotice = if (apiLevel < Build.VERSION_CODES.S) {
-                "Window blur is not supported on Android 11 and below. Transparent style falls back to a solid gradient."
-            } else {
-                when (oemSkin) {
-                    OemSkin.HYPER_OS -> "Window blur is disabled or unsupported on this HyperOS device (check Battery Saver or Developer Options). Transparent style falls back to a solid gradient."
-                    OemSkin.MIUI -> "Window blur is disabled or unsupported on this MIUI device (check Battery Saver or Developer Options). Transparent style falls back to a solid gradient."
-                    else -> "Window blur is unavailable on this device. Transparent style falls back to a solid gradient."
-                }
-            }
+        if (!blurUnavailableNotice.isNullOrBlank()) {
             Row(verticalAlignment = Alignment.Top) {
                 Icon(
                     imageVector = Icons.Rounded.Info,
@@ -185,7 +177,7 @@ fun CallStyleInfoSubtext(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = blurNotice,
+                    text = blurUnavailableNotice,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -198,6 +190,7 @@ fun CallStyleInfoSubtext(
 fun CallStyleSelectionRow(
     selectedStyle: Int,
     currentThemeMode: Int,
+    blurStatus: WindowBlurStatus = WindowBlurStatus.AVAILABLE,
     onStyleSelected: (Int) -> Unit
 ) {
     Row(
@@ -212,12 +205,22 @@ fun CallStyleSelectionRow(
             "Transparent" to 2
         )
 
+        val effectiveSelectedStyle = if (selectedStyle == 2 && blurStatus != WindowBlurStatus.AVAILABLE) 0 else selectedStyle
+
         styles.forEach { (label, styleValue) ->
+            val isBlurGated = styleValue == 2 && blurStatus != WindowBlurStatus.AVAILABLE
+            val unavailableLabel = when {
+                !isBlurGated -> null
+                blurStatus == WindowBlurStatus.DISABLED_BY_SETTINGS -> "Turned Off"
+                else -> "Unavailable"
+            }
             CallStylePreviewCard(
                 title = label,
                 styleValue = styleValue,
                 currentThemeMode = currentThemeMode,
-                isSelected = selectedStyle == styleValue,
+                isSelected = effectiveSelectedStyle == styleValue,
+                enabled = !isBlurGated,
+                unavailableLabel = unavailableLabel,
                 onClick = { onStyleSelected(styleValue) }
             )
         }
@@ -230,6 +233,8 @@ fun CallStylePreviewCard(
     styleValue: Int,
     currentThemeMode: Int,
     isSelected: Boolean,
+    enabled: Boolean = true,
+    unavailableLabel: String? = null,
     onClick: () -> Unit
 ) {
     val systemInDark = isSystemInDarkTheme()
@@ -284,7 +289,7 @@ fun CallStylePreviewCard(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .width(100.dp)
-            .clickable { onClick() }
+            .clickable(enabled = enabled) { onClick() }
     ) {
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -305,6 +310,7 @@ fun CallStylePreviewCard(
                 contentAlignment = Alignment.Center
             ) {
                 Column(
+                    modifier = if (!enabled) Modifier.alpha(0.45f) else Modifier,
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -333,7 +339,32 @@ fun CallStylePreviewCard(
                     )
                 }
 
-                if (isSelected) {
+                if (!enabled && !unavailableLabel.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f),
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        val maxBadgeFontSize = MaterialTheme.typography.labelSmall.fontSize
+                        val minBadgeFontSize = minOf(7.sp.value, maxBadgeFontSize.value - 0.5f).sp
+                        Text(
+                            text = unavailableLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            autoSize = TextAutoSize.StepBased(
+                                minFontSize = minBadgeFontSize,
+                                maxFontSize = maxBadgeFontSize,
+                                stepSize = 0.25.sp
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Clip,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else if (isSelected) {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = "Selected",
@@ -351,7 +382,11 @@ fun CallStylePreviewCard(
             text = title,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            color = when {
+                !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                isSelected -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurface
+            }
         )
     }
 }
@@ -376,8 +411,37 @@ fun CallStyleBlurNoticeHyperOsPreview() {
     AlibiTheme {
         Surface(modifier = Modifier.padding(16.dp)) {
             CallStyleInfoSubtext(
-                supportsWindowBlur = false,
-                oemSkin = OemSkin.HYPER_OS
+                blurUnavailableNotice = "Window blur is turned off in HyperOS settings (check Battery Saver or Developer Options -> Allow window-level blurs). Transparent style falls back to a solid gradient."
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, name = "Call Style Row (Blur Unavailable)")
+@Composable
+fun CallStyleSelectionRowBlurUnavailablePreview() {
+    AlibiTheme {
+        Surface(modifier = Modifier.padding(16.dp)) {
+            CallStyleSelectionRow(
+                selectedStyle = 2,
+                currentThemeMode = 0,
+                blurStatus = WindowBlurStatus.UNSUPPORTED_BY_FIRMWARE,
+                onStyleSelected = {}
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, name = "Call Style Row (Blur Turned Off)")
+@Composable
+fun CallStyleSelectionRowBlurTurnedOffPreview() {
+    AlibiTheme {
+        Surface(modifier = Modifier.padding(16.dp)) {
+            CallStyleSelectionRow(
+                selectedStyle = 0,
+                currentThemeMode = 0,
+                blurStatus = WindowBlurStatus.DISABLED_BY_SETTINGS,
+                onStyleSelected = {}
             )
         }
     }

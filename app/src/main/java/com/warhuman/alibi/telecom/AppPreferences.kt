@@ -62,6 +62,10 @@ class AppPreferences private constructor(context: Context) {
     private val _acknowledgedSetupGuides = MutableStateFlow(loadAcknowledgedSetupGuides())
     val acknowledgedSetupGuides: StateFlow<Set<String>> = _acknowledgedSetupGuides.asStateFlow()
 
+    // 9. Per-step tap counts for Device-Specific Setup fallback feedback
+    private val _setupStepAttempts = MutableStateFlow(loadSetupStepAttempts())
+    val setupStepAttempts: StateFlow<Map<String, Int>> = _setupStepAttempts.asStateFlow()
+
     fun setThemeMode(mode: Int) {
         _themeMode.value = mode
         scope.launch { prefs.edit { putInt(KEY_THEME_MODE, mode) } }
@@ -111,6 +115,7 @@ class AppPreferences private constructor(context: Context) {
     }
 
     private val setupGuidesLock = Any()
+    private val setupStepAttemptsLock = Any()
 
     fun acknowledgeSetupGuide(guideId: String) {
         _acknowledgedSetupGuides.update { it + guideId }
@@ -118,6 +123,40 @@ class AppPreferences private constructor(context: Context) {
             synchronized(setupGuidesLock) {
                 prefs.edit {
                     putStringSet(KEY_ACKNOWLEDGED_SETUP_GUIDES, HashSet(_acknowledgedSetupGuides.value))
+                }
+            }
+        }
+    }
+
+    fun recordSetupStepAttempt(stepId: String) {
+        _setupStepAttempts.update { current ->
+            current + (stepId to ((current[stepId] ?: 0) + 1))
+        }
+        scope.launch {
+            synchronized(setupStepAttemptsLock) {
+                val encoded = _setupStepAttempts.value.entries
+                    .mapTo(HashSet()) { (id, count) -> "$id:$count" }
+                prefs.edit {
+                    putStringSet(KEY_SETUP_STEP_ATTEMPTS, encoded)
+                }
+            }
+        }
+    }
+
+    private fun loadSetupStepAttempts(): Map<String, Int> {
+        val raw = prefs.getStringSet(KEY_SETUP_STEP_ATTEMPTS, null) ?: return emptyMap()
+        return buildMap {
+            raw.forEach { entry ->
+                val separator = entry.lastIndexOf(':')
+                if (separator > 0 && separator < entry.lastIndex) {
+                    val id = entry.substring(0, separator)
+                    val count = entry.substring(separator + 1).toIntOrNull()
+                    if (count != null && count > 0) {
+                        val existing = get(id)
+                        if (existing == null || count > existing) {
+                            put(id, count)
+                        }
+                    }
                 }
             }
         }
@@ -183,6 +222,7 @@ class AppPreferences private constructor(context: Context) {
         private const val KEY_LAST_SIM_ID = "last_sim_id"
         private const val KEY_CONSECUTIVE_SIM_COUNT = "consecutive_sim_count"
         private const val KEY_ACKNOWLEDGED_SETUP_GUIDES = "acknowledged_setup_guides"
+        private const val KEY_SETUP_STEP_ATTEMPTS = "setup_step_attempts"
         private const val KEY_LEGACY_MIUI_TUTORIAL_ACKNOWLEDGED = "miui_tutorial_acknowledged"
 
         @Volatile

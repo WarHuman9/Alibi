@@ -23,6 +23,25 @@ sealed interface SetupAction {
 }
 
 /**
+ * Verification status for an individual [DeviceSetupStep].
+ */
+sealed interface StepVerificationState {
+    data object VerifiedDone : StepVerificationState
+    data object ActionRequired : StepVerificationState
+    data object Unverifiable : StepVerificationState
+}
+
+/**
+ * Runtime OS signals evaluated by [com.warhuman.alibi.compat.oem.OemQuirkHandler.verifyStep].
+ */
+data class StepVerificationSignals(
+    val isIgnoringBatteryOptimizations: Boolean = true,
+    val areNotificationsEnabled: Boolean = true,
+    val isDefaultDialer: Boolean = false,
+    val isBackgroundRestricted: Boolean = false
+)
+
+/**
  * Single user-facing step inside a [DeviceSetupGuide].
  */
 data class DeviceSetupStep(
