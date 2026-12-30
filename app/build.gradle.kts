@@ -8,7 +8,11 @@ plugins {
 
 android {
     namespace = "com.warhuman.alibi"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     val localProperties = Properties()
     val localPropertiesFile = rootProject.file("local.properties")
@@ -21,7 +25,7 @@ android {
         minSdk = 24
         targetSdk = 37
         versionCode = 1
-        versionName = "v1.3.0"
+        versionName = "v1.4.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
