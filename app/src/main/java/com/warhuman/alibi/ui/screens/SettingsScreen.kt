@@ -31,12 +31,18 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.function.Consumer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.seconds
 import com.warhuman.alibi.MainActivity
 import com.warhuman.alibi.compat.DeviceCompat
 import com.warhuman.alibi.compat.model.WindowBlurInfo
 import com.warhuman.alibi.compat.model.WindowBlurStatus
 import com.warhuman.alibi.telecom.AppPreferences
 import com.warhuman.alibi.telecom.TelecomHelper
+import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.ui.components.CallStyleInfoSubtext
 import com.warhuman.alibi.ui.components.CallStyleSelectionRow
 import com.warhuman.alibi.ui.components.DeviceSetupCard
@@ -44,6 +50,7 @@ import com.warhuman.alibi.ui.components.DeviceSetupTutorialDialog
 import com.warhuman.alibi.ui.components.FsiTutorialDialog
 import com.warhuman.alibi.ui.components.SystemStatusDashboard
 import com.warhuman.alibi.ui.components.ThemeSelectionRow
+import com.warhuman.alibi.ui.components.rememberMinimumHold
 import com.warhuman.alibi.ui.components.rememberSetupStepStatuses
 import com.warhuman.alibi.ui.theme.AlibiTheme
 import com.warhuman.alibi.util.RoleHelper
@@ -232,7 +239,102 @@ fun SettingsScreen(
             HorizontalDivider()
 
             val telecomHelper = remember { TelecomHelper(context) }
-            val liveSims by telecomHelper.liveSimAccounts.collectAsStateWithLifecycle(initialValue = emptyList())
+            val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
+            var isAirplaneModeOn by remember(telecomHelper, isInspectionMode) {
+                mutableStateOf(if (!isInspectionMode) telecomHelper.isAirplaneModeOn() else false)
+            }
+            var isSimReinitializing by remember { mutableStateOf(false) }
+
+            DisposableEffect(context, lifecycleOwner, telecomHelper, isInspectionMode) {
+                if (isInspectionMode) return@DisposableEffect onDispose {}
+                val airplaneReceiver = object : BroadcastReceiver() {
+                    override fun onReceive(receiverContext: Context, intent: Intent) {
+                        if (intent.action == Intent.ACTION_AIRPLANE_MODE_CHANGED) {
+                            val nowOn = intent.getBooleanExtra("state", telecomHelper.isAirplaneModeOn())
+                            if (isAirplaneModeOn && !nowOn) {
+                                isSimReinitializing = true
+                            } else if (nowOn) {
+                                isSimReinitializing = false
+                            }
+                            isAirplaneModeOn = nowOn
+                        }
+                    }
+                }
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        val nowOn = telecomHelper.isAirplaneModeOn()
+                        if (isAirplaneModeOn && !nowOn) {
+                            isSimReinitializing = true
+                        } else if (nowOn) {
+                            isSimReinitializing = false
+                        }
+                        isAirplaneModeOn = nowOn
+                    }
+                }
+                var registered = false
+                try {
+                    ContextCompat.registerReceiver(
+                        context,
+                        airplaneReceiver,
+                        IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED),
+                        ContextCompat.RECEIVER_EXPORTED
+                    )
+                    registered = true
+                } catch (_: Exception) {
+                    // Retain the value read from telecomHelper.isAirplaneModeOn().
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                    if (registered) {
+                        try {
+                            context.unregisterReceiver(airplaneReceiver)
+                        } catch (_: Exception) {
+                            // Ignore if already unregistered.
+                        }
+                    }
+                }
+            }
+
+            val liveSimsFlow = remember(
+                telecomHelper,
+                systemStatus.isPhonePermissionsGranted,
+                systemStatus.isDialerRoleHeld,
+                isInspectionMode
+            ) {
+                if (!isInspectionMode && systemStatus.isPhonePermissionsGranted) {
+                    telecomHelper.liveSimAccounts
+                        .map<List<TelecomHelper.SimAccount>, List<TelecomHelper.SimAccount>?> { it }
+                } else {
+                    null
+                }
+            }
+            val rawLiveSims by if (liveSimsFlow != null) {
+                liveSimsFlow.collectAsStateWithLifecycle(initialValue = null)
+            } else {
+                remember { mutableStateOf<List<TelecomHelper.SimAccount>?>(emptyList()) }
+            }
+            var lastKnownLiveSims by remember { mutableStateOf<List<TelecomHelper.SimAccount>?>(null) }
+            LaunchedEffect(rawLiveSims, systemStatus.isPhonePermissionsGranted, isAirplaneModeOn) {
+                if (!systemStatus.isPhonePermissionsGranted) {
+                    lastKnownLiveSims = null
+                    isSimReinitializing = false
+                } else if (isAirplaneModeOn) {
+                    lastKnownLiveSims = emptyList()
+                } else if (rawLiveSims != null) {
+                    lastKnownLiveSims = rawLiveSims
+                    if (rawLiveSims.orEmpty().isNotEmpty()) {
+                        isSimReinitializing = false
+                    }
+                }
+            }
+            LaunchedEffect(isSimReinitializing, isAirplaneModeOn) {
+                if (isSimReinitializing && !isAirplaneModeOn) {
+                    delay(7.seconds)
+                    isSimReinitializing = false
+                }
+            }
+            val liveSims = if (isAirplaneModeOn) emptyList() else (rawLiveSims ?: lastKnownLiveSims ?: emptyList())
             val preferredSimId by appPrefs.preferredSimId.collectAsStateWithLifecycle()
             val proximityEnabled by appPrefs.proximityEnabled.collectAsStateWithLifecycle()
             val cloakingEnabled by appPrefs.cloakingEnabled.collectAsStateWithLifecycle()
@@ -241,16 +343,75 @@ fun SettingsScreen(
             val themeMode by appPrefs.themeMode.collectAsStateWithLifecycle()
             val callScreenStyle by appPrefs.callScreenStyle.collectAsStateWithLifecycle()
 
+            val isSimChecking = systemStatus.isPhonePermissionsGranted &&
+                !isInspectionMode &&
+                !isAirplaneModeOn &&
+                (systemStatus.isDetectingDefaultSim || lastKnownLiveSims == null || (isSimReinitializing && liveSims.isEmpty()))
+            val showDetectingSim = rememberMinimumHold(active = isSimChecking, minDurationMs = 600L)
+
+            LaunchedEffect(
+                liveSims.isNotEmpty(),
+                preferredSimId,
+                isAirplaneModeOn,
+                systemStatus.isPhonePermissionsGranted,
+                isInspectionMode
+            ) {
+                if (!isInspectionMode &&
+                    systemStatus.isPhonePermissionsGranted &&
+                    !isAirplaneModeOn &&
+                    preferredSimId == AppPreferences.AUTOMATIC &&
+                    liveSims.isNotEmpty()
+                ) {
+                    (context as? MainActivity)?.retryAutomaticSimDetection()
+                }
+            }
+
             SettingsSectionHeader("Telecom & SIM Management")
             var simDropdownExpanded by remember { mutableStateOf(false) }
 
             val currentSimAccount = remember(preferredSimId, liveSims) {
                 liveSims.find { it.handle.id == preferredSimId }
             }
+            val needsPersistedFallback = !isInspectionMode &&
+                systemStatus.isPhonePermissionsGranted &&
+                !isAirplaneModeOn &&
+                preferredSimId != AppPreferences.ASK_EACH_TIME &&
+                preferredSimId != AppPreferences.AUTOMATIC &&
+                currentSimAccount == null &&
+                liveSims.isNotEmpty()
+            val persistedFallbackLabel by produceState<String?>(
+                initialValue = null,
+                key1 = preferredSimId,
+                key2 = needsPersistedFallback,
+                key3 = telecomPrefs
+            ) {
+                value = if (needsPersistedFallback && telecomPrefs != null) {
+                    withContext(Dispatchers.IO) {
+                        if (telecomPrefs.getPersistedSimHandle()?.id == preferredSimId) {
+                            telecomPrefs.getPersistedSimLabel()
+                        } else {
+                            null
+                        }
+                    }
+                } else {
+                    null
+                }
+            }
             val currentLabel = when {
+                !systemStatus.isPhonePermissionsGranted -> {
+                    if (preferredSimId == AppPreferences.ASK_EACH_TIME) {
+                        "Ask Each Time • Phone permission required"
+                    } else {
+                        "Phone permission required"
+                    }
+                }
                 preferredSimId == AppPreferences.ASK_EACH_TIME -> "Ask Each Time"
+                isAirplaneModeOn -> "No SIM available (Airplane mode)"
+                showDetectingSim -> if (preferredSimId == AppPreferences.AUTOMATIC) "Detecting default SIM..." else "Detecting SIMs..."
+                preferredSimId == AppPreferences.AUTOMATIC -> if (liveSims.isNotEmpty()) "Detecting default SIM..." else "No SIM available"
                 currentSimAccount != null -> currentSimAccount.label
-                else -> preferredSimId.replace("_", " ")
+                liveSims.isEmpty() -> "No SIM available"
+                else -> "${persistedFallbackLabel ?: preferredSimId.replace("_", " ")} (Unavailable)"
             }
 
             Surface(
@@ -280,7 +441,21 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                        Text(currentLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if ((showDetectingSim || (preferredSimId == AppPreferences.AUTOMATIC && liveSims.isNotEmpty())) &&
+                                !isAirplaneModeOn &&
+                                systemStatus.isPhonePermissionsGranted &&
+                                preferredSimId != AppPreferences.ASK_EACH_TIME
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.5.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text(currentLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
 
                     Box {
@@ -300,7 +475,9 @@ fun SettingsScreen(
                                     }
                                 },
                                 onClick = {
-                                    appPrefs.setPreferredSimId(AppPreferences.ASK_EACH_TIME)
+                                    appPrefs.setPreferredSimIdAndPersistHandle(AppPreferences.ASK_EACH_TIME) {
+                                        telecomPrefs?.setPersistedSimHandle(null)
+                                    }
                                     simDropdownExpanded = false
                                 }
                             )
@@ -322,7 +499,9 @@ fun SettingsScreen(
                                             }
                                         },
                                         onClick = {
-                                            appPrefs.setPreferredSimId(sim.handle.id)
+                                            appPrefs.setPreferredSimIdAndPersistHandle(sim.handle.id) {
+                                                telecomPrefs?.setPersistedSimHandle(sim.handle, sim.label)
+                                            }
                                             simDropdownExpanded = false
                                         }
                                     )

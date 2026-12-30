@@ -82,13 +82,31 @@ fun ActiveCallScreen(
     val telecomHelper = remember { if (!isInspectionMode) TelecomHelper(context) else null }
     val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
 
-    val activeSimLabel by produceState<String?>(initialValue = null, key1 = callInfo?.simHandle) {
+    val activeSimLabel by produceState<String?>(
+        initialValue = null,
+        key1 = callInfo?.simHandle,
+        key2 = callInfo?.isSimulated
+    ) {
         val handle = callInfo?.simHandle
+        val isSimulated = callInfo?.isSimulated == true
         value = withContext(Dispatchers.IO) {
-            if (handle != null && telecomHelper != null) {
-                telecomHelper.resolveSimLabel(handle) ?: telecomPrefs?.getPersistedSimLabel()
+            val persistedFallback = if (isSimulated) {
+                val persistedHandle = telecomPrefs?.getPersistedSimHandle()
+                val matchesPersisted = handle != null && persistedHandle != null &&
+                    (persistedHandle == handle ||
+                        (persistedHandle.id == handle.id && persistedHandle.componentName == handle.componentName))
+                if (matchesPersisted) {
+                    telecomPrefs?.getPersistedSimLabel()
+                } else {
+                    null
+                }
             } else {
-                telecomPrefs?.getPersistedSimLabel()
+                null
+            }
+            if (handle != null && telecomHelper != null) {
+                telecomHelper.resolveSimLabel(handle, fallbackLabel = persistedFallback)
+            } else {
+                persistedFallback
             }
         }
     }
