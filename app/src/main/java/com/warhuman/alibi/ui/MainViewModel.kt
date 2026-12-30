@@ -5,18 +5,25 @@ import android.annotation.SuppressLint
 import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
+import android.telecom.PhoneAccountHandle
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.warhuman.alibi.telecom.AppPreferences
 import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.util.RoleHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.seconds
 
@@ -30,7 +37,9 @@ data class SystemStatus(
     val isCallPermissionGranted: Boolean = false,
     val isRegistryWarmedUp: Boolean = false,
     val isRepairing: Boolean = false,
-    val isLegacyCleanedUp: Boolean = false
+    val isLegacyCleanedUp: Boolean = false,
+    val isDetectingDefaultSim: Boolean = false,
+    val isStatusInitialized: Boolean = false,
 ) {
     val isFullyIntegrated: Boolean
         get() = isDialerRoleHeld && isCallLogGranted && isNotificationsGranted && isFullScreenIntentGranted && isRegistryWarmedUp
@@ -41,6 +50,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val context = getApplication<Application>()
     private val telecomHelper = TelecomHelper(context)
     private val telecomPrefs = TelecomPrefs(context)
+    private val appPrefs = AppPreferences.getInstance(context)
+    private val seedSimMutex = Mutex()
 
     private val _systemStatus = MutableStateFlow(SystemStatus())
     val systemStatus = _systemStatus.asStateFlow()
@@ -56,25 +67,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun seedSimPrefsIfNeeded() = withContext(Dispatchers.IO) {
-        if (telecomPrefs.getPersistedSimHandle() == null) {
-            try {
-                val simAccounts = telecomHelper.getCallCapableSims()
-                val detectedDefaultId = telecomHelper.getDefaultCallingSimId()
-
-                if (detectedDefaultId != null) {
-                    val matchedSim = simAccounts.find { it.handle.id == detectedDefaultId }
-                    if (matchedSim != null) {
-                        telecomPrefs.setPersistedSimHandle(matchedSim.handle, matchedSim.label)
-                    }
+    private suspend fun seedSimPrefsIfNeeded() {
+        seedAutomaticSimPreference(
+            seedSimMutex = seedSimMutex,
+            appPrefs = appPrefs,
+            onDetectingChanged = { detecting ->
+                _systemStatus.update { it.copy(isDetectingDefaultSim = detecting) }
+            },
+            loadCallCapableSims = { telecomHelper.getCallCapableSims() },
+            resolveDefaultSimId = { simAccounts -> telecomHelper.getDefaultCallingSimId(simAccounts) },
+            persistSimHandle = { handle, label, persistIfCurrent ->
+                persistIfCurrent {
+                    telecomPrefs.setPersistedSimHandle(handle, label)
                 }
-                if (telecomPrefs.getPersistedSimHandle() == null && simAccounts.isNotEmpty()) {
-                    val fallbackSim = simAccounts.first()
-                    telecomPrefs.setPersistedSimHandle(fallbackSim.handle, fallbackSim.label)
-                }
-            } catch (_: Exception) {
-                // Ignore if permissions missing
             }
+        )
+    }
+
+    fun retryAutomaticSimDetection() {
+        if (!appPrefs.isAutomaticSim() || !_systemStatus.value.isPhonePermissionsGranted) return
+        viewModelScope.launch {
+            seedSimPrefsIfNeeded()
         }
     }
 
@@ -100,19 +113,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val isFsiGranted = RoleHelper.canUseFullScreenIntent(context)
                 val isWarmedUp = telecomHelper.isAccountRegistered()
                 
-                SystemStatus(
-                    isDialerRoleHeld = isRoleHeld,
-                    isCallLogGranted = isCallLogGranted,
-                    isNotificationsGranted = isNotificationsGranted,
-                    isFullScreenIntentGranted = isFsiGranted,
-                    isPhonePermissionsGranted = isPhoneGranted,
-                    isContactsPermissionGranted = isContactsGranted,
-                    isCallPermissionGranted = isCallPermissionGranted,
-                    isRegistryWarmedUp = isWarmedUp,
-                )
+                _systemStatus.update { current ->
+                    current.copy(
+                        isDialerRoleHeld = isRoleHeld,
+                        isCallLogGranted = isCallLogGranted,
+                        isNotificationsGranted = isNotificationsGranted,
+                        isFullScreenIntentGranted = isFsiGranted,
+                        isPhonePermissionsGranted = isPhoneGranted,
+                        isContactsPermissionGranted = isContactsGranted,
+                        isCallPermissionGranted = isCallPermissionGranted,
+                        isRegistryWarmedUp = isWarmedUp,
+                        isStatusInitialized = true
+                    )
+                }
+                return@withContext _systemStatus.value
             }
-
-            _systemStatus.update { status }
 
             if (status.isPhonePermissionsGranted) {
                 seedSimPrefsIfNeeded()
@@ -152,6 +167,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (isHeld) {
             viewModelScope.launch {
                 telecomHelper.cleanupLegacyAccounts()
+                if (_systemStatus.value.isPhonePermissionsGranted) {
+                    seedSimPrefsIfNeeded()
+                }
             }
         }
     }
@@ -161,6 +179,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (isGranted) {
             viewModelScope.launch {
                 telecomHelper.registerPhoneAccount()
+                seedSimPrefsIfNeeded()
             }
         }
     }
@@ -203,5 +222,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun consumeDeeplink() {
         _deeplinkNumber.value = null
+    }
+}
+
+internal suspend fun seedAutomaticSimPreference(
+    seedSimMutex: Mutex,
+    appPrefs: AppPreferences,
+    onDetectingChanged: (Boolean) -> Unit,
+    loadCallCapableSims: suspend () -> List<TelecomHelper.SimAccount>,
+    resolveDefaultSimId: (List<TelecomHelper.SimAccount>) -> String?,
+    persistSimHandle: (PhoneAccountHandle?, String?, persistIfCurrent: (() -> Unit) -> Boolean) -> Unit,
+    simIdOf: (TelecomHelper.SimAccount) -> String? = { it.handle.id },
+    dispatcher: CoroutineDispatcher = Dispatchers.IO
+) = withContext(dispatcher) {
+    seedSimMutex.withLock {
+        if (!appPrefs.isAutomaticSim()) return@withLock
+        var emittedDetecting = false
+        try {
+            val simAccounts = loadCallCapableSims()
+            if (simAccounts.isEmpty()) return@withLock
+            onDetectingChanged(true)
+            emittedDetecting = true
+
+            val detectedDefaultId = resolveDefaultSimId(simAccounts)
+            ensureActive()
+            val matchedSim = detectedDefaultId?.let { id ->
+                simAccounts.find { simIdOf(it) == id }
+            }
+
+            val targetId: String
+            val targetHandle: PhoneAccountHandle?
+            val targetLabel: String?
+            if (matchedSim != null) {
+                targetId = simIdOf(matchedSim) ?: return@withLock
+                targetHandle = matchedSim.handle
+                targetLabel = matchedSim.label
+            } else {
+                targetId = AppPreferences.ASK_EACH_TIME
+                targetHandle = null
+                targetLabel = null
+            }
+
+            val committedVersion = appPrefs.compareAndSetPreferredSimIdVersion(
+                expectedSimId = AppPreferences.AUTOMATIC,
+                newSimId = targetId
+            ) ?: return@withLock
+
+            val persistIfCurrent: (() -> Unit) -> Boolean = { action ->
+                appPrefs.persistSimHandleIfVersionMatches(committedVersion, action)
+            }
+            try {
+                persistSimHandle(targetHandle, targetLabel, persistIfCurrent)
+            } catch (t: Throwable) {
+                appPrefs.compareAndSetPreferredSimId(
+                    expectedSimId = targetId,
+                    newSimId = AppPreferences.AUTOMATIC,
+                    expectedVersion = committedVersion
+                )
+                throw t
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Keep AUTOMATIC so detection retries when permissions or system state resolve
+        } finally {
+            if (emittedDetecting) {
+                onDetectingChanged(false)
+            }
+        }
     }
 }

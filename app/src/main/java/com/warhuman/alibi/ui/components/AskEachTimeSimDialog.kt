@@ -17,6 +17,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.warhuman.alibi.telecom.AppPreferences
 import com.warhuman.alibi.telecom.TelecomHelper
+import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.ui.theme.AlibiTheme
 
 /**
@@ -131,7 +132,9 @@ fun AskEachTimeSimDialog(
                     selectedSim?.let {
                         appPrefs.recordOutgoingSimUsage(it.handle.id)
                         if (setAsDefaultChecked) {
-                            appPrefs.setPreferredSimId(it.handle.id)
+                            appPrefs.setPreferredSimIdAndPersistHandle(it.handle.id) {
+                                TelecomPrefs(context).setPersistedSimHandle(it.handle, it.label)
+                            }
                         }
                         onSimSelected(it, setAsDefaultChecked)
                     }

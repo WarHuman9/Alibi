@@ -21,7 +21,6 @@ import android.annotation.SuppressLint
 import androidx.annotation.RequiresPermission
 import android.util.Log
 import androidx.core.content.ContextCompat
-import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -60,7 +59,6 @@ class TelecomHelper(private val context: Context) {
     
     private val componentName by lazy { ComponentName(context.packageName, "com.warhuman.alibi.service.SimulatedConnectionService") }
     private val phoneAccountHandle by lazy { PhoneAccountHandle(componentName, SIMULATED_ACCOUNT_ID) }
-    private val prefs = context.getSharedPreferences("alibi_telecom_prefs", Context.MODE_PRIVATE)
 
     /**
      * Checks if Airplane Mode is currently active on the device.
@@ -178,12 +176,6 @@ class TelecomHelper(private val context: Context) {
         val address: String?,
     )
 
-    fun getPreferredSimId(): String? = prefs.getString("preferred_sim_id", null)
-
-    fun setPreferredSimId(id: String?) {
-        prefs.edit { putString("preferred_sim_id", id) }
-    }
-
     /**
      * Resolves the device's system default SIM for placing phone calls.
      * 1. Checks TelecomManager.getDefaultOutgoingPhoneAccount(SCHEME_TEL).
@@ -191,30 +183,18 @@ class TelecomHelper(private val context: Context) {
      * 3. Otherwise returns null (dual SIM with no system default or 0 SIMs).
      */
     @SuppressLint("MissingPermission")
-    fun getDefaultCallingSimId(): String? {
-        if (telecomManager == null) return null
-        return try {
-            val defaultAccountHandle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                telecomManager.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL)
-            } else null
-
-            val simAccounts = getCallCapableSimsSync()
-
-            if (defaultAccountHandle != null) {
-                val matched = simAccounts.find { it.handle == defaultAccountHandle || it.handle.id == defaultAccountHandle.id }
-                if (matched != null) {
-                    return matched.handle.id
+    fun getDefaultCallingSimId(simAccounts: List<SimAccount> = getCallCapableSimsSync()): String? {
+        val manager = telecomManager ?: throw IllegalStateException("TelecomManager unavailable")
+        return resolveDefaultCallingSimId(
+            simAccounts = simAccounts,
+            loadDefaultOutgoingHandle = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    manager.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL)
+                } else {
+                    null
                 }
             }
-
-            if (simAccounts.size == 1) {
-                return simAccounts.first().handle.id
-            }
-
-            null
-        } catch (_: Throwable) {
-            null
-        }
+        )
     }
 
     data class NetworkSnapshot(
@@ -257,7 +237,7 @@ class TelecomHelper(private val context: Context) {
      * Tier 2: Option A Relative Index Mapping (sorted by subId) -> "SIM 1", "SIM 2"
      * Tier 3: Formatted ID fallback ("SIM $id")
      */
-    fun resolveSimLabel(handle: PhoneAccountHandle?): String? {
+    fun resolveSimLabel(handle: PhoneAccountHandle?, fallbackLabel: String? = null): String? {
         if (handle == null) return null
         val id = handle.id
         if (id.isBlank() || id == "SIMULATED_ACCOUNT" || id.startsWith("REAL_")) return null
@@ -293,11 +273,8 @@ class TelecomHelper(private val context: Context) {
             }
         }
 
-        // Tier 3: Formatted ID fallback
-        return when {
-            id.all { char -> char.isDigit() } -> "SIM $id"
-            else -> id
-        }
+        // Tier 3: Persisted fallback (when supplied) before raw formatted ID fallback
+        return resolveSimLabelFallback(id, fallbackLabel)
     }
 
     @SuppressLint("MissingPermission")
@@ -534,5 +511,37 @@ class TelecomHelper(private val context: Context) {
 
     companion object {
         private const val TAG = "TelecomHelper"
+    }
+}
+
+internal fun resolveDefaultCallingSimId(
+    simAccounts: List<TelecomHelper.SimAccount>,
+    loadDefaultOutgoingHandle: () -> PhoneAccountHandle?,
+    matchesHandle: (TelecomHelper.SimAccount, PhoneAccountHandle) -> Boolean = { account, defaultHandle ->
+        account.handle == defaultHandle
+    },
+    simIdOf: (TelecomHelper.SimAccount) -> String? = { it.handle.id }
+): String? {
+    if (simAccounts.isEmpty()) return null
+    val defaultAccountHandle = loadDefaultOutgoingHandle()
+    if (defaultAccountHandle != null) {
+        val matched = simAccounts.find { matchesHandle(it, defaultAccountHandle) }
+        if (matched != null) {
+            return simIdOf(matched)
+        }
+    }
+
+    if (simAccounts.size == 1) {
+        return simIdOf(simAccounts.first())
+    }
+
+    return null
+}
+
+internal fun resolveSimLabelFallback(id: String, fallbackLabel: String?): String {
+    if (!fallbackLabel.isNullOrBlank()) return fallbackLabel
+    return when {
+        id.all { char -> char.isDigit() } -> "SIM $id"
+        else -> id
     }
 }

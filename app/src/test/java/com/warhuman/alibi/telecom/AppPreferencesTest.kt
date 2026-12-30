@@ -16,7 +16,129 @@ class AppPreferencesTest {
 
     @Test
     fun preferenceDefaults_areCorrect() {
+        assertEquals("AUTOMATIC", AppPreferences.AUTOMATIC)
         assertEquals("ASK_EACH_TIME", AppPreferences.ASK_EACH_TIME)
+    }
+
+    @Test
+    fun preferredSimId_defaultsToAutomaticAndTransitionsCorrectly() {
+        val fakePrefs = InMemorySharedPreferences()
+        val appPrefs = AppPreferences.createForTesting(fakeContext(fakePrefs))
+
+        assertEquals(AppPreferences.AUTOMATIC, appPrefs.preferredSimId.value)
+        assertEquals(1, appPrefs.preferredSimMode.value)
+        assertTrue(appPrefs.isAutomaticSim())
+        assertFalse(appPrefs.isAskEachTime())
+
+        appPrefs.setPreferredSimId(AppPreferences.ASK_EACH_TIME)
+        assertEquals(AppPreferences.ASK_EACH_TIME, appPrefs.preferredSimId.value)
+        assertFalse(appPrefs.isAutomaticSim())
+        assertTrue(appPrefs.isAskEachTime())
+        assertEquals(0, appPrefs.preferredSimMode.value)
+
+        appPrefs.setPreferredSimId("sim_1")
+        assertEquals("sim_1", appPrefs.preferredSimId.value)
+        assertFalse(appPrefs.isAutomaticSim())
+        assertFalse(appPrefs.isAskEachTime())
+        assertEquals(1, appPrefs.preferredSimMode.value)
+
+        appPrefs.setPreferredSimMode(0)
+        assertEquals(AppPreferences.ASK_EACH_TIME, appPrefs.preferredSimId.value)
+        assertTrue(appPrefs.isAskEachTime())
+        assertEquals(0, appPrefs.preferredSimMode.value)
+
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (fakePrefs.getString("preferred_sim_id", null) == AppPreferences.ASK_EACH_TIME) {
+                break
+            }
+            Thread.sleep(10L)
+        }
+        assertEquals(AppPreferences.ASK_EACH_TIME, fakePrefs.getString("preferred_sim_id", null))
+
+        val reloaded = AppPreferences.createForTesting(fakeContext(fakePrefs))
+        assertEquals(AppPreferences.ASK_EACH_TIME, reloaded.preferredSimId.value)
+        assertEquals(0, reloaded.preferredSimMode.value)
+    }
+
+    @Test
+    fun compareAndSetPreferredSimId_onlyUpdatesWhenExpectedMatches() {
+        val fakePrefs = InMemorySharedPreferences()
+        val appPrefs = AppPreferences.createForTesting(fakeContext(fakePrefs))
+
+        assertTrue(appPrefs.compareAndSetPreferredSimId(AppPreferences.AUTOMATIC, "sim_1"))
+        assertEquals("sim_1", appPrefs.preferredSimId.value)
+        assertEquals(1, appPrefs.preferredSimMode.value)
+
+        // Should fail without mutating state or overwriting persisted storage.
+        assertFalse(appPrefs.compareAndSetPreferredSimId(AppPreferences.AUTOMATIC, AppPreferences.ASK_EACH_TIME))
+        assertEquals("sim_1", appPrefs.preferredSimId.value)
+        assertEquals(1, appPrefs.preferredSimMode.value)
+
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (fakePrefs.getString("preferred_sim_id", null) == "sim_1") {
+                break
+            }
+            Thread.sleep(10L)
+        }
+        assertEquals("sim_1", fakePrefs.getString("preferred_sim_id", null))
+    }
+
+    @Test
+    fun compareAndSetPreferredSimIdVersion_rejectsStaleVersionAfterUserUpdate() {
+        val fakePrefs = InMemorySharedPreferences()
+        val appPrefs = AppPreferences.createForTesting(fakeContext(fakePrefs))
+
+        val initialVersion = appPrefs.getPreferredSimVersion()
+        val committedVersion = appPrefs.compareAndSetPreferredSimIdVersion(
+            expectedSimId = AppPreferences.AUTOMATIC,
+            newSimId = "sim_1",
+            expectedVersion = initialVersion
+        )
+        assertTrue(committedVersion != null && committedVersion > initialVersion)
+        assertEquals("sim_1", appPrefs.preferredSimId.value)
+
+        // Simulate user updating preference after CAS commit.
+        appPrefs.setPreferredSimId("sim_2")
+        assertTrue(appPrefs.getPreferredSimVersion() > committedVersion!!)
+
+        // Stale rollback using committedVersion must not overwrite the user's selection.
+        assertFalse(
+            appPrefs.compareAndSetPreferredSimId(
+                expectedSimId = "sim_1",
+                newSimId = AppPreferences.AUTOMATIC,
+                expectedVersion = committedVersion
+            )
+        )
+        assertEquals("sim_2", appPrefs.preferredSimId.value)
+        assertEquals(1, appPrefs.preferredSimMode.value)
+    }
+
+    @Test
+    fun setPreferredSimId_concurrentUpdatesKeepModeAndPersistenceConsistent() = runBlocking {
+        val fakePrefs = InMemorySharedPreferences()
+        val appPrefs = AppPreferences.createForTesting(fakeContext(fakePrefs))
+        val values = listOf(AppPreferences.ASK_EACH_TIME, "sim_1", AppPreferences.ASK_EACH_TIME, "sim_2")
+
+        (1..200).map { i ->
+            async(Dispatchers.Default) {
+                appPrefs.setPreferredSimId(values[i % values.size])
+            }
+        }.awaitAll()
+
+        val finalId = appPrefs.preferredSimId.value
+        val expectedMode = if (finalId == AppPreferences.ASK_EACH_TIME) 0 else 1
+        assertEquals(expectedMode, appPrefs.preferredSimMode.value)
+
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (fakePrefs.getString("preferred_sim_id", null) == finalId) {
+                break
+            }
+            Thread.sleep(10L)
+        }
+        assertEquals(finalId, fakePrefs.getString("preferred_sim_id", null))
     }
 
     @Test

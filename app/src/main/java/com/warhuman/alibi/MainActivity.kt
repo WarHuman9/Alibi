@@ -144,6 +144,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    fun retryAutomaticSimDetection() {
+        viewModel.retryAutomaticSimDetection()
+    }
+
     companion object {
         val LocalSystemStatus = staticCompositionLocalOf { SystemStatus() }
         private const val TAG = "MainActivity"

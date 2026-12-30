@@ -173,24 +173,46 @@ fun SetupScreen(
         }
     }
     val appPrefs = remember { AppPreferences.getInstance(context) }
+    val preferredSimId by appPrefs.preferredSimId.collectAsStateWithLifecycle()
     val preferredSimMode by appPrefs.preferredSimMode.collectAsStateWithLifecycle()
     var selectedSim by remember { mutableStateOf<TelecomHelper.SimAccount?>(null) }
+    var lastReconciledPreferredSimId by remember { mutableStateOf<String?>(null) }
 
     // --- Lifecycle Sync ---
     val lifecycleOwner = LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
-    LaunchedEffect(simAccounts, lifecycleState, preferredSimMode) {
+    LaunchedEffect(simAccounts, lifecycleState, preferredSimId, preferredSimMode) {
         if (!isInspectionMode) {
             val isHeld = withContext(Dispatchers.IO) { RoleHelper.isDialerRoleHeld(context) }
             isDialerHeld = isHeld
 
-            if (preferredSimMode != 0 && selectedSim == null) {
-                val currentHandle = selectedSim?.handle ?: telecomPrefs?.getPersistedSimHandle()
-                selectedSim = if (currentHandle != null) {
-                    simAccounts.find { it.handle == currentHandle }
+            val preferredChanged = lastReconciledPreferredSimId != preferredSimId
+            val currentStillAvailable = selectedSim?.let { current ->
+                simAccounts.find { it.handle == current.handle || it.handle.id == current.handle.id }
+            }
+            if (preferredChanged || (preferredSimMode != 0 && currentStillAvailable == null)) {
+                selectedSim = if (preferredSimMode != 0) {
+                    val preferredSpecificId = preferredSimId.takeIf {
+                        it != AppPreferences.AUTOMATIC && it != AppPreferences.ASK_EACH_TIME
+                    }
+                    val persistedHandle = if (preferredSpecificId == null) {
+                        withContext(Dispatchers.IO) { telecomPrefs?.getPersistedSimHandle() }
+                    } else {
+                        null
+                    }
+                    when {
+                        preferredSpecificId != null -> simAccounts.find { it.handle.id == preferredSpecificId }
+                        persistedHandle != null -> simAccounts.find { it.handle == persistedHandle || it.handle.id == persistedHandle.id }
+                        else -> null
+                    } ?: simAccounts.firstOrNull()
                 } else {
-                    simAccounts.find { it.handle.id == telecomHelper?.getPreferredSimId() }
-                } ?: simAccounts.firstOrNull()
+                    null
+                }
+                lastReconciledPreferredSimId = preferredSimId
+            } else if (currentStillAvailable != null) {
+                selectedSim = currentStillAvailable
+            } else if (selectedSim != null) {
+                selectedSim = null
             }
 
             // Automatic Network Detection (Smart Defaults)
@@ -293,8 +315,6 @@ fun SetupScreen(
             selectedSim = selectedSim,
             onSimSelected = { 
                 selectedSim = it
-                telecomHelper?.setPreferredSimId(it.handle.id)
-                telecomPrefs?.setPersistedSimHandle(it.handle, it.label)
             },
             phoneNumber = phoneNumber,
             onPhoneNumberChange = { 
