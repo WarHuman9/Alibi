@@ -107,6 +107,7 @@ fun ContactProfileScreen(
                         number = phoneNumber,
                         name = displayName,
                         isRealCall = true,
+                        simHandle = handle,
                         state = android.telecom.Call.STATE_CONNECTING
                     )
                 )

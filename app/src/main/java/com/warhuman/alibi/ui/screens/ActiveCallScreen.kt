@@ -30,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.warhuman.alibi.compat.DeviceCompat
+import com.warhuman.alibi.compat.model.DeviceCapabilities
 import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.telecom.TelecomPrefs
@@ -80,13 +82,31 @@ fun ActiveCallScreen(
     val telecomHelper = remember { if (!isInspectionMode) TelecomHelper(context) else null }
     val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
 
-    val activeSimLabel by produceState<String?>(initialValue = null, key1 = callInfo?.simHandle) {
+    val activeSimLabel by produceState<String?>(
+        initialValue = null,
+        key1 = callInfo?.simHandle,
+        key2 = callInfo?.isSimulated
+    ) {
         val handle = callInfo?.simHandle
+        val isSimulated = callInfo?.isSimulated == true
         value = withContext(Dispatchers.IO) {
-            if (handle != null && telecomHelper != null) {
-                telecomHelper.resolveSimLabel(handle) ?: telecomPrefs?.getPersistedSimLabel()
+            val persistedFallback = if (isSimulated) {
+                val persistedHandle = telecomPrefs?.getPersistedSimHandle()
+                val matchesPersisted = handle != null && persistedHandle != null &&
+                    (persistedHandle == handle ||
+                        (persistedHandle.id == handle.id && persistedHandle.componentName == handle.componentName))
+                if (matchesPersisted) {
+                    telecomPrefs?.getPersistedSimLabel()
+                } else {
+                    null
+                }
             } else {
-                telecomPrefs?.getPersistedSimLabel()
+                null
+            }
+            if (handle != null && telecomHelper != null) {
+                telecomHelper.resolveSimLabel(handle, fallbackLabel = persistedFallback)
+            } else {
+                persistedFallback
             }
         }
     }
@@ -238,7 +258,13 @@ fun ActiveCallContent(
         lastDurationText = timeText
     }
 
-    val isWallpaperBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val context = LocalContext.current
+    val isInspectionMode = LocalInspectionMode.current
+    val isWallpaperBlurSupported = if (!isInspectionMode) {
+        DeviceCompat.capabilities(context).supportsWindowBlur
+    } else {
+        remember { DeviceCapabilities.from().supportsWindowBlur }
+    }
 
     val backgroundBrush = when (callScreenStyle) {
         1 -> { // Subtle
@@ -319,7 +345,7 @@ fun ActiveCallContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
-                        if (callScreenStyle == 2 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        if (callScreenStyle == 2 && isWallpaperBlurSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             Modifier.blur(36.dp)
                         } else Modifier
                     )

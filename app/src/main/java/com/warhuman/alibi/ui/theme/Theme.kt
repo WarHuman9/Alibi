@@ -10,9 +10,13 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.warhuman.alibi.compat.DeviceCompat
+import com.warhuman.alibi.compat.model.DeviceCapabilities
 
 private val DarkColorScheme = darkColorScheme(
     primary = PrimaryDark,
@@ -81,9 +85,14 @@ fun AlibiTheme(
         else -> darkTheme
     }
 
+    val context = LocalContext.current
+    val isInspectionMode = LocalInspectionMode.current
+    val supportsDynamicColor = remember(context, isInspectionMode) {
+        if (!isInspectionMode) DeviceCompat.capabilities(context).supportsDynamicColor
+        else DeviceCapabilities.from().supportsDynamicColor
+    }
     val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
+        dynamicColor && supportsDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (effectiveDarkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         effectiveDarkTheme -> DarkColorScheme

@@ -42,6 +42,9 @@ import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.TelecomHelper
 import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.ui.components.AskEachTimeSimDialog
+import com.warhuman.alibi.ui.components.DialerRefreshContainer
+import com.warhuman.alibi.ui.components.EmptyStateView
+import com.warhuman.alibi.ui.components.rememberMinimumHold
 import com.warhuman.alibi.util.CallLogHelper
 import com.warhuman.alibi.util.ContactResolver
 import androidx.compose.ui.tooling.preview.Preview
@@ -53,7 +56,11 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -74,6 +81,7 @@ fun DialerScreen(
     DialerScreenContent(
         deeplinkNumber = deeplinkNumber,
         onConsumeDeeplink = { mainViewModel.consumeDeeplink() },
+        onRefreshStatus = { mainViewModel.refreshStatus() },
         onNavigateToContactProfile = onNavigateToContactProfile,
         onNavigateToSettings = onNavigateToSettings
     )
@@ -83,6 +91,7 @@ fun DialerScreen(
 private fun DialerScreenContent(
     deeplinkNumber: String?,
     onConsumeDeeplink: () -> Unit,
+    onRefreshStatus: () -> Unit = {},
     onNavigateToContactProfile: (phoneNumber: String, contactName: String?) -> Unit,
     onNavigateToSettings: () -> Unit = {},
     previewBusyMessage: String? = null
@@ -115,6 +124,7 @@ private fun DialerScreenContent(
     var dialPadVisible by rememberSaveable { mutableStateOf(false) }
 
     val appPrefs = remember { AppPreferences.getInstance(context) }
+    val preferredSimId by appPrefs.preferredSimId.collectAsStateWithLifecycle()
     val preferredSimMode by appPrefs.preferredSimMode.collectAsStateWithLifecycle()
     val deepLinkTarget by appPrefs.deepLinkTarget.collectAsStateWithLifecycle()
     var isAskEachTimeActive by remember(preferredSimMode) { mutableStateOf(preferredSimMode == 0) }
@@ -137,34 +147,146 @@ private fun DialerScreenContent(
     }
     
     // --- Reactive Data ---
+    var refreshKey by remember { mutableIntStateOf(0) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var pendingRefreshKey by remember { mutableStateOf<Int?>(null) }
+    var callsRefreshedKey by remember { mutableIntStateOf(0) }
+    var simsRefreshedKey by remember { mutableIntStateOf(0) }
+    var contactsRefreshedKey by remember { mutableIntStateOf(0) }
+    val onManualRefresh: () -> Unit = {
+        if (!isRefreshing && !isInspectionMode) {
+            ContactResolver.clearCache()
+            val nextKey = refreshKey + 1
+            refreshKey = nextKey
+            pendingRefreshKey = nextKey
+            isRefreshing = true
+            onRefreshStatus()
+        }
+    }
+
     var callLimit by rememberSaveable { mutableIntStateOf(200) }
     val hasCallLogPermission = systemStatus.isCallLogGranted
-    val recentCallsFlow = remember(hasCallLogPermission, isInspectionMode) {
-        if (hasCallLogPermission && !isInspectionMode) {
+    val isStatusInitialized = systemStatus.isStatusInitialized
+    val recentCallsFlow = remember(
+        hasCallLogPermission,
+        isStatusInitialized,
+        refreshKey,
+        isInspectionMode
+    ) {
+        if (hasCallLogPermission && isStatusInitialized && !isInspectionMode) {
+            val targetKey = refreshKey
             callLogHelper.getGroupedRecentCallsFlow(1000)
+                .onEach { callsRefreshedKey = targetKey }
         } else null
     }
-    val fallbackRecentFlow = remember { kotlinx.coroutines.flow.flowOf(emptyList<CallLogHelper.GroupedCallLogItem>()) }
-    val groupedCalls by (recentCallsFlow ?: fallbackRecentFlow).collectAsStateWithLifecycle(initialValue = null)
+    val rawGroupedCalls by if (recentCallsFlow != null) {
+        recentCallsFlow.collectAsStateWithLifecycle(initialValue = null)
+    } else {
+        remember { mutableStateOf<List<CallLogHelper.GroupedCallLogItem>?>(null) }
+    }
+    var lastKnownGroupedCalls by remember { mutableStateOf<List<CallLogHelper.GroupedCallLogItem>?>(null) }
+    LaunchedEffect(rawGroupedCalls, hasCallLogPermission) {
+        if (!hasCallLogPermission) {
+            lastKnownGroupedCalls = null
+        } else if (rawGroupedCalls != null) {
+            lastKnownGroupedCalls = rawGroupedCalls
+        }
+    }
+    val groupedCalls = if (hasCallLogPermission) (rawGroupedCalls ?: lastKnownGroupedCalls) else null
     
-    val fallbackFlow = remember { kotlinx.coroutines.flow.flowOf(emptyList<TelecomHelper.SimAccount>()) }
-    val simAccounts by (telecomHelper?.liveSimAccounts ?: fallbackFlow)
-        .collectAsStateWithLifecycle(initialValue = emptyList())
-    var selectedSim by remember { mutableStateOf<TelecomHelper.SimAccount?>(null) }
-
-    LaunchedEffect(simAccounts) {
-        val currentHandle = selectedSim?.handle ?: telecomPrefs?.getPersistedSimHandle()
-        selectedSim = if (currentHandle != null) {
-            simAccounts.find { it.handle == currentHandle }
+    val simAccountsFlow = remember(
+        telecomHelper,
+        systemStatus.isPhonePermissionsGranted,
+        systemStatus.isDialerRoleHeld,
+        refreshKey,
+        isInspectionMode
+    ) {
+        if (telecomHelper != null && !isInspectionMode && systemStatus.isPhonePermissionsGranted) {
+            val targetKey = refreshKey
+            telecomHelper.liveSimAccounts
+                .map<List<TelecomHelper.SimAccount>, List<TelecomHelper.SimAccount>?> { it }
+                .onEach { simsRefreshedKey = targetKey }
         } else {
-            simAccounts.find { it.handle.id == telecomHelper?.getPreferredSimId() }
-        } ?: simAccounts.firstOrNull()
+            null
+        }
+    }
+    val rawSimAccounts by if (simAccountsFlow != null) {
+        simAccountsFlow.collectAsStateWithLifecycle(initialValue = null)
+    } else {
+        remember { mutableStateOf<List<TelecomHelper.SimAccount>?>(emptyList()) }
+    }
+    var lastKnownSims by remember { mutableStateOf<List<TelecomHelper.SimAccount>?>(null) }
+    LaunchedEffect(rawSimAccounts, systemStatus.isPhonePermissionsGranted) {
+        if (!systemStatus.isPhonePermissionsGranted) {
+            lastKnownSims = null
+        } else if (rawSimAccounts != null) {
+            lastKnownSims = rawSimAccounts
+        }
+    }
+    val simAccounts = rawSimAccounts ?: lastKnownSims ?: emptyList()
+
+    LaunchedEffect(
+        pendingRefreshKey,
+        selectedTab,
+        callsRefreshedKey,
+        simsRefreshedKey,
+        contactsRefreshedKey,
+        hasCallLogPermission,
+        systemStatus.isPhonePermissionsGranted,
+        systemStatus.isContactsPermissionGranted
+    ) {
+        val targetKey = pendingRefreshKey ?: return@LaunchedEffect
+        val done = when (selectedTab) {
+            PhoneSubTab.RECENTS -> {
+                val callsDone = !hasCallLogPermission || callsRefreshedKey >= targetKey
+                val simsDone = !systemStatus.isPhonePermissionsGranted || simsRefreshedKey >= targetKey
+                callsDone && simsDone
+            }
+            PhoneSubTab.CONTACTS -> {
+                !systemStatus.isContactsPermissionGranted || contactsRefreshedKey >= targetKey
+            }
+        }
+        if (done) {
+            pendingRefreshKey = null
+            isRefreshing = false
+        }
+    }
+    var selectedSim by remember { mutableStateOf<TelecomHelper.SimAccount?>(null) }
+    var lastReconciledPreferredSimId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(simAccounts, preferredSimId) {
+        val preferredChanged = lastReconciledPreferredSimId != preferredSimId
+        val currentStillAvailable = selectedSim?.let { current ->
+            simAccounts.find { it.handle == current.handle || it.handle.id == current.handle.id }
+        }
+        selectedSim = if (!preferredChanged && currentStillAvailable != null) {
+            currentStillAvailable
+        } else {
+            val preferredSpecificId = preferredSimId.takeIf {
+                it != AppPreferences.AUTOMATIC && it != AppPreferences.ASK_EACH_TIME
+            }
+            val persistedHandle = if (preferredSpecificId == null) {
+                withContext(Dispatchers.IO) {
+                    telecomPrefs?.getPersistedSimHandle()
+                }
+            } else {
+                null
+            }
+            when {
+                preferredSpecificId != null -> simAccounts.find { it.handle.id == preferredSpecificId }
+                persistedHandle != null -> simAccounts.find { it.handle == persistedHandle || it.handle.id == persistedHandle.id }
+                else -> null
+            } ?: simAccounts.firstOrNull()
+        }
+        lastReconciledPreferredSimId = preferredSimId
     }
     
     // --- UI State ---
     val listState = rememberLazyListState()
     
-    val isLoading = groupedCalls == null
+    val isLoading = !isInspectionMode && (!isStatusInitialized || (hasCallLogPermission && groupedCalls == null))
+    val simLoadingActive = systemStatus.isPhonePermissionsGranted && !isInspectionMode && lastKnownSims == null
+    val showSimLoading = rememberMinimumHold(active = simLoadingActive && !isLoading)
     val displayCalls = remember(groupedCalls, callLimit) {
         (groupedCalls ?: emptyList()).take(callLimit)
     }
@@ -248,19 +370,57 @@ private fun DialerScreenContent(
                     }
                     when (selectedTab) {
                         PhoneSubTab.RECENTS -> {
-                            RecentCallsList(
-                                state = listState,
-                                calls = filteredCalls,
-                                sims = simAccounts,
-                                onCallClick = { number, name -> 
-                                    onNavigateToContactProfile(number, name)
+                            if (!hasCallLogPermission && !isInspectionMode) {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    EmptyStateView(
+                                        icon = Icons.Rounded.PhoneLocked,
+                                        title = "Grant Call Log Permission to view recent calls"
+                                    )
                                 }
-                            )
+                            } else {
+                                DialerRefreshContainer(
+                                    isRefreshing = isRefreshing,
+                                    onRefresh = onManualRefresh,
+                                    refreshingLabel = "Refreshing call history..."
+                                ) {
+                                    if (filteredCalls.isEmpty()) {
+                                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                            item {
+                                                Box(modifier = Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+                                                    val isSearching = searchQuery.isNotBlank()
+                                                    EmptyStateView(
+                                                        icon = if (isSearching) Icons.Rounded.SearchOff else Icons.Rounded.HistoryToggleOff,
+                                                        title = if (isSearching) "No matching calls" else "No recent calls"
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        RecentCallsList(
+                                            state = listState,
+                                            calls = filteredCalls,
+                                            sims = simAccounts,
+                                            isSimsLoading = showSimLoading,
+                                            onCallClick = { number, name ->
+                                                onNavigateToContactProfile(number, name)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                         PhoneSubTab.CONTACTS -> {
                             ContactsScreen(
                                 searchQuery = searchQuery,
-                                onContactClick = { number, name -> 
+                                refreshKey = refreshKey,
+                                isRefreshing = isRefreshing,
+                                onRefresh = onManualRefresh,
+                                onRefreshComplete = { completedKey ->
+                                    if (completedKey > contactsRefreshedKey) {
+                                        contactsRefreshedKey = completedKey
+                                    }
+                                },
+                                onContactClick = { number, name ->
                                     onNavigateToContactProfile(number, name)
                                 }
                             )
@@ -286,6 +446,7 @@ private fun DialerScreenContent(
                     id = callId,
                     number = phoneNumber,
                     isRealCall = true,
+                    simHandle = handle,
                     state = android.telecom.Call.STATE_CONNECTING
                 ))
                 
@@ -355,8 +516,6 @@ private fun DialerScreenContent(
                 onSimSelected = { 
                     selectedSim = it
                     isAskEachTimeActive = false
-                    telecomHelper?.setPreferredSimId(it.handle.id)
-                    telecomPrefs?.setPersistedSimHandle(it.handle, it.label)
                 },
                 onAskEachTimeSelected = {
                     isAskEachTimeActive = true
@@ -502,6 +661,7 @@ fun RecentCallsList(
     state: LazyListState,
     calls: List<CallLogHelper.GroupedCallLogItem>,
     sims: List<TelecomHelper.SimAccount>,
+    isSimsLoading: Boolean = false,
     onCallClick: (number: String, name: String?) -> Unit
 ) {
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -510,7 +670,12 @@ fun RecentCallsList(
                 it.handle.id == call.phoneAccountId && 
                 it.handle.componentName?.flattenToString() == call.phoneAccountComponent 
             } ?: sims.find { it.handle.id == call.phoneAccountId }
-            RecentCallListItem(call = call, simLabel = sim?.label ?: "Unknown", onClick = { onCallClick(call.number, call.name) })
+            val simLabel = when {
+                isSimsLoading -> "Loading..."
+                sim != null -> sim.label
+                else -> "Unknown"
+            }
+            RecentCallListItem(call = call, simLabel = simLabel, onClick = { onCallClick(call.number, call.name) })
         }
     }
 }

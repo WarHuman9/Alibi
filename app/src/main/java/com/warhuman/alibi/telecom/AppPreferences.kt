@@ -7,11 +7,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -27,14 +25,13 @@ class AppPreferences private constructor(context: Context) {
     private val _themeMode = MutableStateFlow(prefs.getInt(KEY_THEME_MODE, 0))
     val themeMode: StateFlow<Int> = _themeMode.asStateFlow()
 
-    // 2. Preferred SIM ID: "ASK_EACH_TIME" or dynamic PhoneAccountHandle.id
-    private val _preferredSimId = MutableStateFlow(prefs.getString(KEY_PREFERRED_SIM_ID, ASK_EACH_TIME) ?: ASK_EACH_TIME)
+    // 2. Preferred SIM ID: hidden fresh-install "AUTOMATIC", "ASK_EACH_TIME", or dynamic PhoneAccountHandle.id
+    private val _preferredSimId = MutableStateFlow(prefs.getString(KEY_PREFERRED_SIM_ID, AUTOMATIC) ?: AUTOMATIC)
     val preferredSimId: StateFlow<String> = _preferredSimId.asStateFlow()
 
-    // Backward compatibility helper: 0 = ASK_EACH_TIME, 1 = Specific SIM
-    val preferredSimMode: StateFlow<Int> = _preferredSimId
-        .map { if (it == ASK_EACH_TIME) 0 else 1 }
-        .stateIn(scope, SharingStarted.Eagerly, if (_preferredSimId.value == ASK_EACH_TIME) 0 else 1)
+    // Backward compatibility helper: 0 = ASK_EACH_TIME, 1 = Specific SIM / pending AUTOMATIC
+    private val _preferredSimMode = MutableStateFlow(simModeFor(_preferredSimId.value))
+    val preferredSimMode: StateFlow<Int> = _preferredSimMode.asStateFlow()
 
     // 3. Deep-Link Target: 0 = DIALPAD, 1 = SETUP_SCREEN, 2 = SEARCH_BAR, 3 = CONTACT_PROFILE
     private val _deepLinkTarget = MutableStateFlow(prefs.getInt(KEY_DEEP_LINK_TARGET, 0))
@@ -56,19 +53,106 @@ class AppPreferences private constructor(context: Context) {
     private val _callScreenStyle = MutableStateFlow(prefs.getInt(KEY_CALL_SCREEN_STYLE, 0))
     val callScreenStyle: StateFlow<Int> = _callScreenStyle.asStateFlow()
 
-    // 8. MIUI Tutorial Acknowledged
-    private val _miuiTutorialAcknowledged = MutableStateFlow(prefs.getBoolean(KEY_MIUI_TUTORIAL_ACKNOWLEDGED, false))
-    val miuiTutorialAcknowledged: StateFlow<Boolean> = _miuiTutorialAcknowledged.asStateFlow()
+    // 8. Acknowledged Device-Specific Setup Guides
+    private val _acknowledgedSetupGuides = MutableStateFlow(loadAcknowledgedSetupGuides())
+    val acknowledgedSetupGuides: StateFlow<Set<String>> = _acknowledgedSetupGuides.asStateFlow()
+
+    // 9. Per-step tap counts for Device-Specific Setup fallback feedback
+    private val _setupStepAttempts = MutableStateFlow(loadSetupStepAttempts())
+    val setupStepAttempts: StateFlow<Map<String, Int>> = _setupStepAttempts.asStateFlow()
 
     fun setThemeMode(mode: Int) {
         _themeMode.value = mode
         scope.launch { prefs.edit { putInt(KEY_THEME_MODE, mode) } }
     }
 
+    private val preferredSimLock = Any()
+    private val preferredSimPersistenceLock = Any()
+    private var preferredSimVersion: Long = 0L
+
+    fun getPreferredSimVersion(): Long = synchronized(preferredSimLock) { preferredSimVersion }
+
     fun setPreferredSimId(simId: String) {
-        _preferredSimId.value = simId
-        scope.launch { prefs.edit { putString(KEY_PREFERRED_SIM_ID, simId) } }
+        synchronized(preferredSimLock) {
+            preferredSimVersion++
+            _preferredSimId.value = simId
+            _preferredSimMode.value = simModeFor(simId)
+        }
+        persistPreferredSimId()
     }
+
+    /**
+     * Updates `preferredSimId` and executes [persistHandle] atomically with respect to
+     * [persistSimHandleIfVersionMatches] so stale background seeding writes cannot overwrite
+     * a newer user selection. Lock ordering is always
+     * `preferredSimPersistenceLock -> preferredSimLock`, and [preferredSimLock] is never held
+     * while [persistHandle] runs.
+     */
+    fun setPreferredSimIdAndPersistHandle(simId: String, persistHandle: () -> Unit) {
+        synchronized(preferredSimPersistenceLock) {
+            setPreferredSimId(simId)
+            persistHandle()
+        }
+    }
+
+    /**
+     * Executes [action] only if `preferredSimVersion` still matches [expectedVersion],
+     * serialized against [setPreferredSimIdAndPersistHandle].
+     */
+    fun persistSimHandleIfVersionMatches(expectedVersion: Long, action: () -> Unit): Boolean {
+        return synchronized(preferredSimPersistenceLock) {
+            if (getPreferredSimVersion() == expectedVersion) {
+                action()
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    fun compareAndSetPreferredSimId(
+        expectedSimId: String,
+        newSimId: String,
+        expectedVersion: Long? = null
+    ): Boolean = compareAndSetPreferredSimIdVersion(expectedSimId, newSimId, expectedVersion) != null
+
+    /**
+     * Atomically transitions `preferredSimId` when current value (and optional [expectedVersion])
+     * matches, returning the new monotonic version on success or `null` if the CAS failed.
+     * Never invokes external callbacks while holding [preferredSimLock].
+     */
+    fun compareAndSetPreferredSimIdVersion(
+        expectedSimId: String,
+        newSimId: String,
+        expectedVersion: Long? = null
+    ): Long? {
+        val committedVersion = synchronized(preferredSimLock) {
+            if (_preferredSimId.value == expectedSimId &&
+                (expectedVersion == null || preferredSimVersion == expectedVersion)
+            ) {
+                preferredSimVersion++
+                _preferredSimId.value = newSimId
+                _preferredSimMode.value = simModeFor(newSimId)
+                preferredSimVersion
+            } else {
+                null
+            }
+        }
+        if (committedVersion != null) {
+            persistPreferredSimId()
+        }
+        return committedVersion
+    }
+
+    private fun persistPreferredSimId() {
+        scope.launch {
+            synchronized(preferredSimLock) {
+                prefs.edit { putString(KEY_PREFERRED_SIM_ID, _preferredSimId.value) }
+            }
+        }
+    }
+
+    private fun simModeFor(simId: String): Int = if (simId == ASK_EACH_TIME) 0 else 1
 
     fun setPreferredSimMode(mode: Int) {
         if (mode == 0) {
@@ -77,6 +161,8 @@ class AppPreferences private constructor(context: Context) {
     }
 
     fun isAskEachTime(): Boolean = _preferredSimId.value == ASK_EACH_TIME
+
+    fun isAutomaticSim(): Boolean = _preferredSimId.value == AUTOMATIC
 
     fun setDeepLinkTarget(target: Int) {
         _deepLinkTarget.value = target
@@ -104,9 +190,60 @@ class AppPreferences private constructor(context: Context) {
         scope.launch { prefs.edit { putInt(KEY_CALL_SCREEN_STYLE, style) } }
     }
 
-    fun setMiuiTutorialAcknowledged(acknowledged: Boolean) {
-        _miuiTutorialAcknowledged.value = acknowledged
-        scope.launch { prefs.edit { putBoolean(KEY_MIUI_TUTORIAL_ACKNOWLEDGED, acknowledged) } }
+    fun isSetupGuideAcknowledged(guideId: String): Boolean {
+        return _acknowledgedSetupGuides.value.contains(guideId)
+    }
+
+    private val setupGuidesLock = Any()
+    private val setupStepAttemptsLock = Any()
+
+    fun acknowledgeSetupGuide(guideId: String) {
+        _acknowledgedSetupGuides.update { it + guideId }
+        scope.launch {
+            synchronized(setupGuidesLock) {
+                prefs.edit {
+                    putStringSet(KEY_ACKNOWLEDGED_SETUP_GUIDES, HashSet(_acknowledgedSetupGuides.value))
+                }
+            }
+        }
+    }
+
+    fun recordSetupStepAttempt(stepId: String) {
+        _setupStepAttempts.update { current ->
+            current + (stepId to ((current[stepId] ?: 0) + 1))
+        }
+        scope.launch {
+            synchronized(setupStepAttemptsLock) {
+                val encoded = _setupStepAttempts.value.entries
+                    .mapTo(HashSet()) { (id, count) -> "$id:$count" }
+                prefs.edit {
+                    putStringSet(KEY_SETUP_STEP_ATTEMPTS, encoded)
+                }
+            }
+        }
+    }
+
+    private fun loadSetupStepAttempts(): Map<String, Int> {
+        val raw = prefs.getStringSet(KEY_SETUP_STEP_ATTEMPTS, null) ?: return emptyMap()
+        return buildMap {
+            raw.forEach { entry ->
+                val separator = entry.lastIndexOf(':')
+                if (separator > 0 && separator < entry.lastIndex) {
+                    val id = entry.substring(0, separator)
+                    val count = entry.substring(separator + 1).toIntOrNull()
+                    if (count != null && count > 0) {
+                        val existing = get(id)
+                        if (existing == null || count > existing) {
+                            put(id, count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadAcknowledgedSetupGuides(): Set<String> {
+        return prefs.getStringSet(KEY_ACKNOWLEDGED_SETUP_GUIDES, null)?.toSet() ?: emptySet()
     }
 
     // Consecutive SIM tracking for smart default suggestion
@@ -144,6 +281,7 @@ class AppPreferences private constructor(context: Context) {
     }
 
     companion object {
+        const val AUTOMATIC = "AUTOMATIC"
         const val ASK_EACH_TIME = "ASK_EACH_TIME"
         private const val PREFS_NAME = "alibi_app_preferences"
         private const val KEY_THEME_MODE = "theme_mode"
@@ -155,7 +293,8 @@ class AppPreferences private constructor(context: Context) {
         private const val KEY_CALL_SCREEN_STYLE = "call_screen_style"
         private const val KEY_LAST_SIM_ID = "last_sim_id"
         private const val KEY_CONSECUTIVE_SIM_COUNT = "consecutive_sim_count"
-        private const val KEY_MIUI_TUTORIAL_ACKNOWLEDGED = "miui_tutorial_acknowledged"
+        private const val KEY_ACKNOWLEDGED_SETUP_GUIDES = "acknowledged_setup_guides"
+        private const val KEY_SETUP_STEP_ATTEMPTS = "setup_step_attempts"
 
         @Volatile
         private var INSTANCE: AppPreferences? = null
@@ -165,5 +304,7 @@ class AppPreferences private constructor(context: Context) {
                 INSTANCE ?: AppPreferences(context.applicationContext ?: context).also { INSTANCE = it }
             }
         }
+
+        internal fun createForTesting(context: Context): AppPreferences = AppPreferences(context)
     }
 }

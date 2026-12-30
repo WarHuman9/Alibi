@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.warhuman.alibi.compat.DeviceCompat
 import com.warhuman.alibi.telecom.AppPreferences
 import com.warhuman.alibi.telecom.CallStateManager
 import com.warhuman.alibi.telecom.SimulationPhase
@@ -75,8 +76,9 @@ class InCallActivity : ComponentActivity() {
             DisposableEffect(callScreenStyle, isDarkTheme) {
                 val window = (context as? Activity)?.window
                 if (window != null) {
+                    val isWallpaperBlurSupported = DeviceCompat.capabilities(context).supportsWindowBlur
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        if (callScreenStyle == 2) {
+                        if (callScreenStyle == 2 && isWallpaperBlurSupported) {
                             window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                             window.setBackgroundBlurRadius(64)
                         } else {
@@ -84,7 +86,6 @@ class InCallActivity : ComponentActivity() {
                             window.setBackgroundBlurRadius(0)
                         }
                     }
-                    val isWallpaperBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                     if (callScreenStyle == 2 && isWallpaperBlurSupported) {
                         @Suppress("DEPRECATION")
                         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)

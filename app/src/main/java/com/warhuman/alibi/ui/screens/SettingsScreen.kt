@@ -1,5 +1,12 @@
 package com.warhuman.alibi.ui.screens
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.PowerManager
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,18 +21,37 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.util.function.Consumer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.seconds
 import com.warhuman.alibi.MainActivity
+import com.warhuman.alibi.compat.DeviceCompat
+import com.warhuman.alibi.compat.model.WindowBlurInfo
+import com.warhuman.alibi.compat.model.WindowBlurStatus
 import com.warhuman.alibi.telecom.AppPreferences
 import com.warhuman.alibi.telecom.TelecomHelper
+import com.warhuman.alibi.telecom.TelecomPrefs
 import com.warhuman.alibi.ui.components.CallStyleInfoSubtext
 import com.warhuman.alibi.ui.components.CallStyleSelectionRow
+import com.warhuman.alibi.ui.components.DeviceSetupCard
+import com.warhuman.alibi.ui.components.DeviceSetupTutorialDialog
 import com.warhuman.alibi.ui.components.FsiTutorialDialog
 import com.warhuman.alibi.ui.components.SystemStatusDashboard
 import com.warhuman.alibi.ui.components.ThemeSelectionRow
+import com.warhuman.alibi.ui.components.rememberMinimumHold
+import com.warhuman.alibi.ui.components.rememberSetupStepStatuses
 import com.warhuman.alibi.ui.theme.AlibiTheme
 import com.warhuman.alibi.util.RoleHelper
 
@@ -34,14 +60,130 @@ fun SettingsScreen(
     onBackClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val isInspectionMode = LocalInspectionMode.current
     val systemStatus = MainActivity.LocalSystemStatus.current
+    val appPrefs = remember { AppPreferences.getInstance(context) }
+    val acknowledgedGuides by appPrefs.acknowledgedSetupGuides.collectAsStateWithLifecycle()
+    val setupStepAttempts by appPrefs.setupStepAttempts.collectAsStateWithLifecycle()
+    val deviceSetupGuide = remember(context, isInspectionMode) {
+        if (!isInspectionMode) DeviceCompat.getSetupGuide(context) else null
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var blurInfo by remember(context, isInspectionMode) {
+        mutableStateOf(
+            if (!isInspectionMode) DeviceCompat.windowBlurInfo(context)
+            else WindowBlurInfo(WindowBlurStatus.AVAILABLE)
+        )
+    }
+    DisposableEffect(context, lifecycleOwner, isInspectionMode) {
+        if (isInspectionMode) return@DisposableEffect onDispose {}
+        val windowManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(WindowManager::class.java)
+        } else {
+            null
+        }
+        val blurListener = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Consumer<Boolean> { enabled ->
+                blurInfo = DeviceCompat.windowBlurInfo(
+                    context = context,
+                    isCrossWindowBlurEnabledOverride = enabled
+                )
+            }
+        } else {
+            null
+        }
+        val powerSaveReceiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context, intent: Intent) {
+                if (intent.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
+                    blurInfo = DeviceCompat.windowBlurInfo(context)
+                }
+            }
+        }
+        var skipInitialResume = true
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (skipInitialResume) {
+                    skipInitialResume = false
+                } else {
+                    blurInfo = DeviceCompat.windowBlurInfo(context)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        skipInitialResume = false
+        var isPowerSaveReceiverRegistered = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                ContextCompat.registerReceiver(
+                    context,
+                    powerSaveReceiver,
+                    IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                isPowerSaveReceiverRegistered = true
+            } catch (_: Exception) {
+                // Retain the value computed by DeviceCompat.windowBlurInfo(context).
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && windowManager != null && blurListener != null) {
+            try {
+                windowManager.addCrossWindowBlurEnabledListener(
+                    ContextCompat.getMainExecutor(context),
+                    blurListener
+                )
+            } catch (_: Exception) {
+                // Retain the value computed by DeviceCompat.windowBlurInfo(context).
+            }
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (isPowerSaveReceiverRegistered) {
+                try {
+                    context.unregisterReceiver(powerSaveReceiver)
+                } catch (_: Exception) {
+                    // Ignore if receiver registration failed or was already unregistered.
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && windowManager != null && blurListener != null) {
+                try {
+                    windowManager.removeCrossWindowBlurEnabledListener(blurListener)
+                } catch (_: Exception) {
+                    // Ignore if listener registration failed or service is unavailable.
+                }
+            }
+        }
+    }
+    val blurUnavailableNotice = remember(context, blurInfo, isInspectionMode) {
+        if (!isInspectionMode) DeviceCompat.getBlurUnavailableNotice(context, blurInfo)
+        else null
+    }
     var showFsiTutorial by remember { mutableStateOf(false) }
+    var showDeviceSetupTutorial by remember { mutableStateOf(false) }
+    val setupStepStatuses = rememberSetupStepStatuses(
+        if (showDeviceSetupTutorial) deviceSetupGuide else null
+    )
 
     if (showFsiTutorial) {
         FsiTutorialDialog(
             onDismissRequest = { showFsiTutorial = false },
             onOpenSystemSettings = {
                 RoleHelper.openFullScreenIntentSettings(context)
+            }
+        )
+    }
+
+    if (showDeviceSetupTutorial && deviceSetupGuide != null) {
+        DeviceSetupTutorialDialog(
+            guide = deviceSetupGuide,
+            stepStatuses = setupStepStatuses,
+            stepAttempts = setupStepAttempts,
+            onStepAction = { step ->
+                appPrefs.recordSetupStepAttempt(step.id)
+                DeviceCompat.launchStep(context, step)
+            },
+            onDismissRequest = {
+                showDeviceSetupTutorial = false
+                appPrefs.acknowledgeSetupGuide(deviceSetupGuide.id)
             }
         )
     }
@@ -86,11 +228,113 @@ fun SettingsScreen(
                 }
             )
 
+            deviceSetupGuide?.let { guide ->
+                DeviceSetupCard(
+                    guide = guide,
+                    isAcknowledged = acknowledgedGuides.contains(guide.id),
+                    onOpenGuide = { showDeviceSetupTutorial = true }
+                )
+            }
+
             HorizontalDivider()
 
-            val appPrefs = remember { AppPreferences.getInstance(context) }
             val telecomHelper = remember { TelecomHelper(context) }
-            val liveSims by telecomHelper.liveSimAccounts.collectAsStateWithLifecycle(initialValue = emptyList())
+            val telecomPrefs = remember { if (!isInspectionMode) TelecomPrefs(context) else null }
+            var isAirplaneModeOn by remember(telecomHelper, isInspectionMode) {
+                mutableStateOf(if (!isInspectionMode) telecomHelper.isAirplaneModeOn() else false)
+            }
+            var isSimReinitializing by remember { mutableStateOf(false) }
+
+            DisposableEffect(context, lifecycleOwner, telecomHelper, isInspectionMode) {
+                if (isInspectionMode) return@DisposableEffect onDispose {}
+                val airplaneReceiver = object : BroadcastReceiver() {
+                    override fun onReceive(receiverContext: Context, intent: Intent) {
+                        if (intent.action == Intent.ACTION_AIRPLANE_MODE_CHANGED) {
+                            val nowOn = intent.getBooleanExtra("state", telecomHelper.isAirplaneModeOn())
+                            if (isAirplaneModeOn && !nowOn) {
+                                isSimReinitializing = true
+                            } else if (nowOn) {
+                                isSimReinitializing = false
+                            }
+                            isAirplaneModeOn = nowOn
+                        }
+                    }
+                }
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        val nowOn = telecomHelper.isAirplaneModeOn()
+                        if (isAirplaneModeOn && !nowOn) {
+                            isSimReinitializing = true
+                        } else if (nowOn) {
+                            isSimReinitializing = false
+                        }
+                        isAirplaneModeOn = nowOn
+                    }
+                }
+                var registered = false
+                try {
+                    ContextCompat.registerReceiver(
+                        context,
+                        airplaneReceiver,
+                        IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED),
+                        ContextCompat.RECEIVER_EXPORTED
+                    )
+                    registered = true
+                } catch (_: Exception) {
+                    // Retain the value read from telecomHelper.isAirplaneModeOn().
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                    if (registered) {
+                        try {
+                            context.unregisterReceiver(airplaneReceiver)
+                        } catch (_: Exception) {
+                            // Ignore if already unregistered.
+                        }
+                    }
+                }
+            }
+
+            val liveSimsFlow = remember(
+                telecomHelper,
+                systemStatus.isPhonePermissionsGranted,
+                systemStatus.isDialerRoleHeld,
+                isInspectionMode
+            ) {
+                if (!isInspectionMode && systemStatus.isPhonePermissionsGranted) {
+                    telecomHelper.liveSimAccounts
+                        .map<List<TelecomHelper.SimAccount>, List<TelecomHelper.SimAccount>?> { it }
+                } else {
+                    null
+                }
+            }
+            val rawLiveSims by if (liveSimsFlow != null) {
+                liveSimsFlow.collectAsStateWithLifecycle(initialValue = null)
+            } else {
+                remember { mutableStateOf<List<TelecomHelper.SimAccount>?>(emptyList()) }
+            }
+            var lastKnownLiveSims by remember { mutableStateOf<List<TelecomHelper.SimAccount>?>(null) }
+            LaunchedEffect(rawLiveSims, systemStatus.isPhonePermissionsGranted, isAirplaneModeOn) {
+                if (!systemStatus.isPhonePermissionsGranted) {
+                    lastKnownLiveSims = null
+                    isSimReinitializing = false
+                } else if (isAirplaneModeOn) {
+                    lastKnownLiveSims = emptyList()
+                } else if (rawLiveSims != null) {
+                    lastKnownLiveSims = rawLiveSims
+                    if (rawLiveSims.orEmpty().isNotEmpty()) {
+                        isSimReinitializing = false
+                    }
+                }
+            }
+            LaunchedEffect(isSimReinitializing, isAirplaneModeOn) {
+                if (isSimReinitializing && !isAirplaneModeOn) {
+                    delay(7.seconds)
+                    isSimReinitializing = false
+                }
+            }
+            val liveSims = if (isAirplaneModeOn) emptyList() else (rawLiveSims ?: lastKnownLiveSims ?: emptyList())
             val preferredSimId by appPrefs.preferredSimId.collectAsStateWithLifecycle()
             val proximityEnabled by appPrefs.proximityEnabled.collectAsStateWithLifecycle()
             val cloakingEnabled by appPrefs.cloakingEnabled.collectAsStateWithLifecycle()
@@ -99,16 +343,75 @@ fun SettingsScreen(
             val themeMode by appPrefs.themeMode.collectAsStateWithLifecycle()
             val callScreenStyle by appPrefs.callScreenStyle.collectAsStateWithLifecycle()
 
+            val isSimChecking = systemStatus.isPhonePermissionsGranted &&
+                !isInspectionMode &&
+                !isAirplaneModeOn &&
+                (systemStatus.isDetectingDefaultSim || lastKnownLiveSims == null || (isSimReinitializing && liveSims.isEmpty()))
+            val showDetectingSim = rememberMinimumHold(active = isSimChecking, minDurationMs = 600L)
+
+            LaunchedEffect(
+                liveSims.isNotEmpty(),
+                preferredSimId,
+                isAirplaneModeOn,
+                systemStatus.isPhonePermissionsGranted,
+                isInspectionMode
+            ) {
+                if (!isInspectionMode &&
+                    systemStatus.isPhonePermissionsGranted &&
+                    !isAirplaneModeOn &&
+                    preferredSimId == AppPreferences.AUTOMATIC &&
+                    liveSims.isNotEmpty()
+                ) {
+                    (context as? MainActivity)?.retryAutomaticSimDetection()
+                }
+            }
+
             SettingsSectionHeader("Telecom & SIM Management")
             var simDropdownExpanded by remember { mutableStateOf(false) }
 
             val currentSimAccount = remember(preferredSimId, liveSims) {
                 liveSims.find { it.handle.id == preferredSimId }
             }
+            val needsPersistedFallback = !isInspectionMode &&
+                systemStatus.isPhonePermissionsGranted &&
+                !isAirplaneModeOn &&
+                preferredSimId != AppPreferences.ASK_EACH_TIME &&
+                preferredSimId != AppPreferences.AUTOMATIC &&
+                currentSimAccount == null &&
+                liveSims.isNotEmpty()
+            val persistedFallbackLabel by produceState<String?>(
+                initialValue = null,
+                key1 = preferredSimId,
+                key2 = needsPersistedFallback,
+                key3 = telecomPrefs
+            ) {
+                value = if (needsPersistedFallback && telecomPrefs != null) {
+                    withContext(Dispatchers.IO) {
+                        if (telecomPrefs.getPersistedSimHandle()?.id == preferredSimId) {
+                            telecomPrefs.getPersistedSimLabel()
+                        } else {
+                            null
+                        }
+                    }
+                } else {
+                    null
+                }
+            }
             val currentLabel = when {
+                !systemStatus.isPhonePermissionsGranted -> {
+                    if (preferredSimId == AppPreferences.ASK_EACH_TIME) {
+                        "Ask Each Time • Phone permission required"
+                    } else {
+                        "Phone permission required"
+                    }
+                }
                 preferredSimId == AppPreferences.ASK_EACH_TIME -> "Ask Each Time"
+                isAirplaneModeOn -> "No SIM available (Airplane mode)"
+                showDetectingSim -> if (preferredSimId == AppPreferences.AUTOMATIC) "Detecting default SIM..." else "Detecting SIMs..."
+                preferredSimId == AppPreferences.AUTOMATIC -> if (liveSims.isNotEmpty()) "Detecting default SIM..." else "No SIM available"
                 currentSimAccount != null -> currentSimAccount.label
-                else -> preferredSimId.replace("_", " ")
+                liveSims.isEmpty() -> "No SIM available"
+                else -> "${persistedFallbackLabel ?: preferredSimId.replace("_", " ")} (Unavailable)"
             }
 
             Surface(
@@ -138,7 +441,21 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                        Text(currentLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if ((showDetectingSim || (preferredSimId == AppPreferences.AUTOMATIC && liveSims.isNotEmpty())) &&
+                                !isAirplaneModeOn &&
+                                systemStatus.isPhonePermissionsGranted &&
+                                preferredSimId != AppPreferences.ASK_EACH_TIME
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.5.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text(currentLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
 
                     Box {
@@ -158,7 +475,9 @@ fun SettingsScreen(
                                     }
                                 },
                                 onClick = {
-                                    appPrefs.setPreferredSimId(AppPreferences.ASK_EACH_TIME)
+                                    appPrefs.setPreferredSimIdAndPersistHandle(AppPreferences.ASK_EACH_TIME) {
+                                        telecomPrefs?.setPersistedSimHandle(null)
+                                    }
                                     simDropdownExpanded = false
                                 }
                             )
@@ -180,7 +499,9 @@ fun SettingsScreen(
                                             }
                                         },
                                         onClick = {
-                                            appPrefs.setPreferredSimId(sim.handle.id)
+                                            appPrefs.setPreferredSimIdAndPersistHandle(sim.handle.id) {
+                                                telecomPrefs?.setPersistedSimHandle(sim.handle, sim.label)
+                                            }
                                             simDropdownExpanded = false
                                         }
                                     )
@@ -278,11 +599,12 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text("Active Call Screen Visual Style", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            CallStyleInfoSubtext()
+            CallStyleInfoSubtext(blurUnavailableNotice = blurUnavailableNotice)
             Spacer(modifier = Modifier.height(4.dp))
             CallStyleSelectionRow(
                 selectedStyle = callScreenStyle,
                 currentThemeMode = themeMode,
+                blurStatus = blurInfo.status,
                 onStyleSelected = { appPrefs.setCallScreenStyle(it) }
             )
         }

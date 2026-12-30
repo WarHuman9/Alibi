@@ -1,6 +1,8 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
-    <style name="Theme.Alibi" parent="Theme.MaterialComponents.Light" />
+    <style name="Theme.Alibi" parent="Theme.MaterialComponents.Light">
+        <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
+    </style>
 
     <style name="Theme.Alibi.InCall" parent="Theme.Alibi">
         <item name="android:windowBackground">@android:color/transparent</item>

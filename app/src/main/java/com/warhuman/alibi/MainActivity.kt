@@ -37,7 +37,9 @@ import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.warhuman.alibi.telecom.SimulationPhase
+import com.warhuman.alibi.util.NotificationChannelHelper
 import com.warhuman.alibi.util.ProximityController
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -60,6 +62,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         
+        // Ensure notification channels exist before onboarding opens Notification Settings.
+        lifecycleScope.launch(Dispatchers.IO) {
+            NotificationChannelHelper.ensureChannelsCreated(applicationContext)
+        }
+
         // Pre-register the simulation account before any call attempts.
         viewModel.onTelecomInitialization()
 
@@ -135,6 +142,10 @@ class MainActivity : ComponentActivity() {
                 viewModel.triggerRepair()
             }
         }
+    }
+
+    fun retryAutomaticSimDetection() {
+        viewModel.retryAutomaticSimDetection()
     }
 
     companion object {
